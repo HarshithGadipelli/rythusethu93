@@ -1,1 +1,5 @@
-pymongo==4.7.0
+pandas
+numpy
+scikit-learn
+joblib
+pymongo

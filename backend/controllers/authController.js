@@ -13,7 +13,7 @@ export const register = async (req, res) => {
       // Farmer extras
       farmName, farmLocation, farmSize, soilType, experience,
       // Customer extras
-      address, pincode, city, state,
+      address, pincode, city, state, customerType, requiresDailyDelivery,
       // Admin extras
       adminSecret
     } = req.body;
@@ -41,11 +41,17 @@ export const register = async (req, res) => {
       location, latitude, longitude,
       language: language || "en",
       aadhaar,
+      customerType: customerType || "individual",
+      requiresDailyDelivery: requiresDailyDelivery === true || requiresDailyDelivery === "true",
       isVerified: role === "admin" || role === "customer" // Admin and customers auto-verified
     });
 
     // Create role-specific profile
     if (user.role === "farmer") {
+      const farmerPhotoPath = req.files?.farmerPhoto?.[0]?.filename ? `/uploads/${req.files.farmerPhoto[0].filename}` : "";
+      const farmPhotoPath = req.files?.farmPhoto?.[0]?.filename ? `/uploads/${req.files.farmPhoto[0].filename}` : "";
+      const productPhotoPath = req.files?.productPhoto?.[0]?.filename ? `/uploads/${req.files.productPhoto[0].filename}` : "";
+      
       await Farmer.create({
         user: user._id,
         farmName: farmName || "",
@@ -53,7 +59,10 @@ export const register = async (req, res) => {
         latitude, longitude,
         farmSize: farmSize || 0,
         soilType: soilType || "loamy",
-        experience: experience || 0
+        experience: experience || 0,
+        farmerPhoto: farmerPhotoPath,
+        farmPhoto: farmPhotoPath,
+        productPhoto: productPhotoPath
       });
     } else if (user.role === "customer") {
       await Customer.create({

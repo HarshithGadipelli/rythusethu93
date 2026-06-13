@@ -6,6 +6,8 @@ import { useLang } from "../../context/LangContext";
 import { useVoiceInput } from "../../utils/useVoiceInput";
 import AutoSuggestInput from "../../components/AutoSuggestInput";
 import { parseSpokenNumber } from "../../utils/voiceParser";
+import LocationButton from "../../components/LocationButton";
+import VoiceMicButton from "../../components/VoiceMicButton";
 
 const SOIL_TYPES = ["loamy", "clay", "sandy", "silt", "peat", "chalk", "other"];
 const LANGUAGES = [{ v: "en", l: "English" }, { v: "te", l: "తెలుగు" }, { v: "hi", l: "हिंदी" }, { v: "kn", l: "ಕನ್ನಡ" }, { v: "ta", l: "தமிழ்" }];
@@ -22,12 +24,13 @@ export default function Register() {
   const [locLoading, setLocLoading] = useState(false);
 
   const [form, setForm] = useState({
-    name: "", email: "", phone: "", password: "", confirmPass: "",
+    name: "", email: "", phone: "", countryCode: "+91", password: "", confirmPass: "",
     role: "customer", language: "en", aadhaar: "",
     location: "", latitude: "", longitude: "",
     farmName: "", farmLocation: "", farmSize: "", soilType: "loamy", experience: "",
     address: "", pincode: "", city: "", state: "",
-    adminSecret: ""
+    customerType: "individual", requiresDailyDelivery: false,
+    adminSecret: "", acceptedTerms: false
   });
 
   const set = (k) => (val) => {
@@ -38,6 +41,12 @@ export default function Register() {
     } else {
       setForm((f) => ({ ...f, [k]: val }));
     }
+  };
+
+  const readAloud = (label, value) => {
+    const text = value ? `${label} is currently set to ${value}` : `Please enter ${label}`;
+    const u = new SpeechSynthesisUtterance(text);
+    window.speechSynthesis.speak(u);
   };
 
   const speak = (field) => startListening((val) => {
@@ -53,40 +62,41 @@ export default function Register() {
     }
   }, { fieldId: field });
 
-  const getLocation = () => {
-    if (!navigator.geolocation) { alert("Geolocation not supported"); return; }
-    setLocLoading(true);
-    navigator.geolocation.getCurrentPosition(async ({ coords }) => {
-      try {
-        const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}`);
-        const d = await r.json();
-        setForm((f) => ({
-          ...f,
-          location: d.display_name || `${coords.latitude}, ${coords.longitude}`,
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          city: d.address?.city || d.address?.town || d.address?.village || f.city,
-          state: d.address?.state || f.state
-        }));
-      } catch { 
-        setForm((f) => ({ ...f, location: `${coords.latitude}, ${coords.longitude}`, latitude: coords.latitude, longitude: coords.longitude }));
-      } finally { setLocLoading(false); }
-    }, () => { alert("Could not get location"); setLocLoading(false); });
-  };
+
 
   const totalSteps = form.role === "farmer" ? 3 : 2;
 
   const handleRegister = async () => {
     setError("");
-    if (!form.name || !form.email || !form.password) { setError("Name, email & password are required."); return; }
+    if (!form.name || !form.email || !form.password || !form.phone) { setError("Name, email, phone & password are required."); return; }
+    if (form.phone.length !== 10) { setError("Phone number must be exactly 10 digits."); return; }
     if (form.password !== form.confirmPass) { setError("Passwords do not match."); return; }
     if (form.password.length < 6) { setError("Password must be at least 6 characters."); return; }
     if (form.role === "admin" && !form.adminSecret) { setError("Admin access code is required."); return; }
+    if (!form.acceptedTerms) { setError("You must accept the Terms and Conditions to register."); return; }
     setLoading(true);
     try {
-      const payload = { ...form };
-      delete payload.confirmPass;
-      const res = await API.post("/auth/register", payload);
+      let res;
+      if (form.role === "farmer" && (form.farmerPhoto || form.farmPhoto || form.productPhoto)) {
+        // Use FormData for file uploads
+        const fd = new FormData();
+        Object.entries(form).forEach(([key, val]) => {
+          if (key === "confirmPass" || key.endsWith("Preview")) return;
+          if (val instanceof File) {
+            fd.append(key, val);
+          } else if (val !== "" && val !== undefined) {
+            fd.append(key, val);
+          }
+        });
+        res = await API.post("/auth/register", fd, { headers: { "Content-Type": "multipart/form-data" } });
+      } else {
+        const payload = { ...form };
+        delete payload.confirmPass;
+        // Remove file/preview fields
+        delete payload.farmerPhoto; delete payload.farmPhoto; delete payload.productPhoto;
+        delete payload.farmerPhotoPreview; delete payload.farmPhotoPreview; delete payload.productPhotoPreview;
+        res = await API.post("/auth/register", payload);
+      }
       login(res.data.user, res.data.token);
       const role = res.data.user.role;
       if (role === "farmer") navigate("/farmer");
@@ -125,12 +135,18 @@ export default function Register() {
           {/* ── STEP 1: Basic Info ── */}
           {step === 1 && (
             <>
-              <h3 className="section-title">👤 Basic Information</h3>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
+                <h3 className="section-title" style={{ margin: 0 }}>👤 Basic Information</h3>
+                <button type="button" className="btn-icon" onClick={() => readAloud("Basic Information", "Fill out your name, email, phone, and role.")} title="Read Aloud" style={{ padding: 4 }}>🔊</button>
+              </div>
 
               <AutoSuggestInput value={form.name} onChange={set("name")} onSpeak={() => speak("name")} listening={listening && activeField === "name"} interim={interim} label={t("name")} placeholder="e.g. Ravi Kumar" fieldType="name" />
               
               <div className="form-group">
-                <label className="field-label">{t("email")}</label>
+                <label className="field-label" style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span>{t("email")}</span>
+                  <button type="button" className="btn-icon" onClick={() => readAloud("Email", form.email)} style={{ padding: 0 }}>🔊</button>
+                </label>
                 <div className="input-wrapper">
                   <input
                     className="rs-input"
@@ -145,15 +161,27 @@ export default function Register() {
               </div>
 
               <div className="form-group">
-                <label className="field-label">{t("phone")}</label>
-                <div className="input-wrapper">
+                <label className="field-label" style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span>{t("phone")}</span>
+                  <button type="button" className="btn-icon" onClick={() => readAloud("Phone", form.phone)} style={{ padding: 0 }}>🔊</button>
+                </label>
+                <div className="input-wrapper" style={{ display: "flex" }}>
+                  <select className="rs-select" style={{ width: "80px", borderRight: "none", borderTopRightRadius: 0, borderBottomRightRadius: 0 }} value={form.countryCode} onChange={set("countryCode")}>
+                    <option value="+91">+91</option>
+                    <option value="+1">+1</option>
+                    <option value="+44">+44</option>
+                  </select>
                   <input
                     className="rs-input"
                     type="tel"
-                    placeholder="+91 9876543210"
+                    maxLength="10"
+                    placeholder="9876543210"
                     value={listening && activeField === "phone" && interim ? `${form.phone} ${interim}...` : form.phone}
-                    onChange={set("phone")}
-                    style={listening && activeField === "phone" && interim ? { color: "rgba(183,228,199,0.7)", fontStyle: "italic" } : {}}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, "");
+                      if (val.length <= 10) setForm(f => ({ ...f, phone: val }));
+                    }}
+                    style={{ borderTopLeftRadius: 0, borderBottomLeftRadius: 0, ...(listening && activeField === "phone" && interim ? { color: "rgba(183,228,199,0.7)", fontStyle: "italic" } : {}) }}
                   />
                   <button type="button" className={`mic-btn ${listening && activeField === "phone" ? "active" : ""}`} onClick={() => speak("phone")}>🎤</button>
                 </div>
@@ -205,6 +233,33 @@ export default function Register() {
                 </div>
               </div>
 
+              {/* Customer Type Fields */}
+              {form.role === "customer" && (
+                <div className="glass-card" style={{ marginTop: "1rem", padding: "1rem", background: "rgba(255,255,255,0.05)" }}>
+                  <div className="form-group mb-2">
+                    <label className="field-label">Are you registering as a Single Person or a Business?</label>
+                    <select className="rs-select" value={form.customerType} onChange={set("customerType")}>
+                      <option value="individual">Single Person / Individual</option>
+                      <option value="business">Hotel / Restaurant / Business</option>
+                    </select>
+                  </div>
+                  {form.customerType === "business" && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                      <input 
+                        type="checkbox" 
+                        id="daily-delivery" 
+                        checked={form.requiresDailyDelivery} 
+                        onChange={(e) => setForm(f => ({ ...f, requiresDailyDelivery: e.target.checked }))} 
+                        style={{ width: 18, height: 18, cursor: "pointer" }} 
+                      />
+                      <label htmlFor="daily-delivery" style={{ fontSize: "0.9rem", color: "var(--cream)", cursor: "pointer" }}>
+                        We require Daily Fresh Delivery
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Admin secret code */}
               {form.role === "admin" && (
                 <div className="form-group">
@@ -233,24 +288,51 @@ export default function Register() {
           {/* ── STEP 2: Location & Identity ── */}
           {step === 2 && (
             <>
-              <h3 className="section-title">📍 Location & Identity</h3>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
+                <h3 className="section-title" style={{ margin: 0 }}>📍 Location & Identity</h3>
+                <button type="button" className="btn-icon" onClick={() => readAloud("Location and Identity", "Provide your address details.")} title="Read Aloud" style={{ padding: 4 }}>🔊</button>
+              </div>
 
               <div className="form-group">
-                <label className="field-label">{t("location")}</label>
-                <div style={{ display: "flex", gap: "0.6rem" }}>
-                  <div className="input-wrapper" style={{ flex: 1 }}>
+                <label className="field-label" style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span>{t("location")}</span>
+                  <button type="button" className="btn-icon" onClick={() => readAloud("Location", form.location)} style={{ padding: 0 }}>🔊</button>
+                </label>
+                <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                  <div className="input-wrapper" style={{ flex: 1, display: "flex", gap: "0.5rem" }}>
                     <input
                       className="rs-input"
-                      placeholder="Village / Town / City"
+                      placeholder="Type or speak Village / Town / City..."
                       value={listening && activeField === "location" && interim ? `${form.location} ${interim}...` : form.location}
                       onChange={set("location")}
                       style={listening && activeField === "location" && interim ? { color: "rgba(183,228,199,0.7)", fontStyle: "italic" } : {}}
                     />
-                    <button type="button" className={`mic-btn ${listening && activeField === "location" ? "active" : ""}`} onClick={() => speak("location")}>🎤</button>
+                    <VoiceMicButton
+                      fieldId="location"
+                      onResult={(t) => setForm((f) => ({ ...f, location: f.location ? f.location + " " + t : t }))}
+                      startListening={startListening}
+                      listening={listening}
+                      activeField={activeField}
+                    />
                   </div>
-                  <button type="button" className="btn-icon" onClick={getLocation} disabled={locLoading} title="Auto-detect">
-                    {locLoading ? "⏳" : "📍"}
-                  </button>
+                  <LocationButton
+                    compact
+                    onLocation={({ address, lat, lng }) => {
+                      // Attempt to parse out city/state from the address if possible, otherwise just use it
+                      const parts = address.split(", ");
+                      const possibleState = parts.length > 2 ? parts[parts.length - 2] : "";
+                      const possibleCity = parts.length > 2 ? parts[parts.length - 3] : "";
+                      
+                      setForm((f) => ({
+                        ...f,
+                        location: address,
+                        latitude: lat,
+                        longitude: lng,
+                        city: possibleCity || f.city,
+                        state: possibleState || f.state
+                      }));
+                    }}
+                  />
                 </div>
                 {form.latitude && (
                   <p style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: "0.35rem" }}>
@@ -270,6 +352,13 @@ export default function Register() {
 
               <AutoSuggestInput value={form.aadhaar} onChange={set("aadhaar")} onSpeak={() => speak("aadhaar")} listening={listening && activeField === "aadhaar"} interim={interim} label={t("aadhaar")} placeholder="XXXX-XXXX-XXXX" />
 
+              {form.role !== "farmer" && (
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem" }}>
+                  <input type="checkbox" id="terms" checked={form.acceptedTerms} onChange={(e) => setForm(f => ({ ...f, acceptedTerms: e.target.checked }))} style={{ width:18, height:18, cursor:"pointer" }} />
+                  <label htmlFor="terms" style={{ fontSize: "0.85rem", color: "var(--text-muted)", cursor:"pointer" }}>I agree to the Platform Rules, Conditions, and Security Policies.</label>
+                </div>
+              )}
+
               <div style={{ display: "flex", gap: "0.75rem" }}>
                 <button className="btn-secondary" onClick={() => setStep(1)}>← Back</button>
                 {form.role !== "farmer"
@@ -285,12 +374,18 @@ export default function Register() {
           {/* ── STEP 3: Farmer Details ── */}
           {step === 3 && form.role === "farmer" && (
             <>
-              <h3 className="section-title">🌾 Farm Details</h3>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
+                <h3 className="section-title" style={{ margin: 0 }}>🌾 Farm Details</h3>
+                <button type="button" className="btn-icon" onClick={() => readAloud("Farm Details", "Enter your farm location, size, and experience.")} title="Read Aloud" style={{ padding: 4 }}>🔊</button>
+              </div>
 
               <AutoSuggestInput value={form.farmName} onChange={set("farmName")} onSpeak={() => speak("farmName")} listening={listening && activeField === "farmName"} interim={interim} label={t("farmName")} placeholder="e.g. Sri Rama Farms" />
               
               <div className="form-group">
-                <label className="field-label">Farm Location</label>
+                <label className="field-label" style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span>Farm Location</span>
+                  <button type="button" className="btn-icon" onClick={() => readAloud("Farm Location", form.farmLocation)} style={{ padding: 0 }}>🔊</button>
+                </label>
                 <div style={{ display: "flex", gap: "0.6rem" }}>
                   <div className="input-wrapper" style={{ flex: 1 }}>
                     <input
@@ -358,9 +453,67 @@ export default function Register() {
                 </select>
               </div>
 
+              {/* ── Verification Photo Uploads ── */}
+              <h3 className="section-title" style={{ marginTop: "1.5rem" }}>📸 Verification Photos</h3>
+              <p style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "1rem" }}>
+                Upload these photos so the admin can verify your identity and farm. This is required for approval.
+              </p>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "1rem" }}>
+                {[
+                  { key: "farmerPhoto", label: "Your Photo (Selfie)", icon: "🧑‍🌾" },
+                  { key: "farmPhoto", label: "Farm Photo", icon: "🌾" },
+                  { key: "productPhoto", label: "Product Sample", icon: "🥬" }
+                ].map((item) => (
+                  <div key={item.key} style={{ textAlign: "center" }}>
+                    <label
+                      htmlFor={`upload-${item.key}`}
+                      style={{
+                        display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+                        width: "100%", aspectRatio: "1", borderRadius: "var(--radius-md)",
+                        border: form[item.key] ? "2px solid var(--green-light)" : "2px dashed rgba(19,136,8,0.3)",
+                        background: form[item.key] ? "rgba(19,136,8,0.05)" : "rgba(255,255,255,0.5)",
+                        cursor: "pointer", transition: "all 0.3s", overflow: "hidden", position: "relative"
+                      }}
+                    >
+                      {form[`${item.key}Preview`] ? (
+                        <img src={form[`${item.key}Preview`]} alt={item.label} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                      ) : (
+                        <>
+                          <span style={{ fontSize: "2rem" }}>{item.icon}</span>
+                          <span style={{ fontSize: "0.65rem", color: "var(--text-muted)", marginTop: "0.3rem", padding: "0 0.3rem" }}>{item.label}</span>
+                        </>
+                      )}
+                    </label>
+                    <input
+                      id={`upload-${item.key}`}
+                      type="file"
+                      accept="image/*"
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        const file = e.target.files[0];
+                        if (file) {
+                          setForm((f) => ({
+                            ...f,
+                            [item.key]: file,
+                            [`${item.key}Preview`]: URL.createObjectURL(file)
+                          }));
+                        }
+                      }}
+                    />
+                    {form[item.key] && <span style={{ fontSize: "0.65rem", color: "var(--green-mid)", fontWeight: 600, marginTop: "0.3rem", display: "block" }}>✅ Uploaded</span>}
+                  </div>
+                ))}
+              </div>
+
               {/* Verification notice */}
               <div className="alert alert-info" style={{ marginTop: "1rem" }}>
-                ℹ️ Your account will be reviewed by our admin team before you can list crops on the marketplace. This ensures trust and quality.
+                ℹ️ Your account will be reviewed by our admin team using the photos you uploaded. This ensures trust and quality on the platform.
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "1rem", marginBottom: "0.5rem" }}>
+                <input type="checkbox" id="terms-farmer" checked={form.acceptedTerms} onChange={(e) => setForm(f => ({ ...f, acceptedTerms: e.target.checked }))} style={{ width:18, height:18, cursor:"pointer" }} />
+                <label htmlFor="terms-farmer" style={{ fontSize: "0.85rem", color: "var(--text-muted)", cursor:"pointer" }}>I agree to the Farmer Rules, Conditions, and Quality Guidelines.</label>
               </div>
 
               <div style={{ display: "flex", gap: "0.75rem", marginTop: "1rem" }}>

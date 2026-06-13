@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useState, useEffect } from "react";
 
 const translations = {
   en: {
@@ -104,6 +104,51 @@ const translations = {
     cancel: 'Cancel',
     confirm: 'Confirm',
     printBill: 'Print Bill',
+    theVision: "The Vision",
+    farmersBridge: "The Farmer's Bridge",
+    visionDesc: "Just as the ancient Ram Setu was built stone by stone to connect two lands, Rythu Sethu is built block by block—technology, logistics, and trust—to bridge the gap between hard-working farmers and conscious consumers.",
+    forFarmers: "For the Farmers",
+    growMoreEarnMore: "Grow More. Earn More.",
+    farmerDesc: "We eliminate middlemen to ensure that the people who grow our food get the respect and price they deserve. By leveraging AI, we help farmers forecast demand and grow what sells.",
+    predictiveAI: "Predictive AI",
+    predictiveAIDesc: "Know exactly what to plant for the upcoming season to maximize profits.",
+    directAccess: "Direct Access",
+    directAccessDesc: "Sell directly to households, restaurants, and local businesses.",
+    fairPricing: "Fair Pricing",
+    fairPricingDesc: "Set your own prices and keep 100% of the profits.",
+    forCustomers: "For the Customers",
+    freshHealthy: "Fresh, Healthy, Affordable.",
+    customerDesc: "Bring the farm directly to your dining table. By buying straight from the source, you ensure your family gets the freshest organic produce while supporting local agriculture.",
+    harvestedToday: "Harvested Today",
+    harvestedTodayDesc: "Get vegetables and fruits picked just hours before delivery.",
+    lowerPrices: "Lower Prices",
+    lowerPricesDesc: "Without middlemen margins, fresh food becomes affordable for everyone.",
+    fullTransparency: "Full Transparency",
+    fullTransparencyDesc: "Know exactly who grew your food and the soil it came from.",
+    theConnection: "The Connection",
+    symbioticRel: "A Symbiotic Relationship.",
+    connectionDesc: "Rythu Sethu isn't just an app; it's a movement to bring back the lost connection between the grower and the consumer. We build trust, sustainability, and community.",
+    smartLogistics: "Smart Logistics",
+    smartLogisticsDesc: "Our local delivery agents ensure fast, eco-friendly transport.",
+    sustainableFuture: "Sustainable Future",
+    sustainableFutureDesc: "Less transportation waste, better soil health, happier families.",
+    chooseRole: "Choose Your Role",
+    customerPortalDesc: "Browse fresh produce, track orders, get nutritional info",
+    farmerPortalDesc: "List crops, get AI suggestions, manage inventory",
+    agentPortalDesc: "Manage deliveries, update status, view routes",
+    adminPortalDesc: "Oversee the entire platform, users & analytics",
+    whyRythuSethu: "Why Rythu Sethu?",
+    aiCropSuggest: "AI Crop Suggestions",
+    aiCropSuggestDesc: "ML-powered recommendations based on weather & soil",
+    liveMapTracking: "Live Map Tracking",
+    liveMapTrackingDesc: "See farm locations & track your delivery in real-time",
+    voiceInput: "Voice Input",
+    voiceInputDesc: "Speak in Telugu, Hindi or English — we understand you",
+    demandForecastDescLanding: "Know which crops will sell best this season",
+    organicCertified: "Organic Certified",
+    organicCertifiedDesc: "Verified organic produce from trusted farmers",
+    instantPayments: "Instant Payments",
+    instantPaymentsDesc: "UPI, card, and COD — pay the way you prefer",
   },
   te: {
     appName: "రైతు సేతు",
@@ -208,6 +253,51 @@ const translations = {
     cancel: 'రద్దు చేయి',
     confirm: 'నిర్ధారించు',
     printBill: 'బిల్లు ప్రింట్ చేయండి',
+    theVision: "దృష్టి",
+    farmersBridge: "రైతు వారధి",
+    visionDesc: "ప్రాచీన రామసేతువును రాతితో నిర్మించినట్లుగా, రైతు సేతువును సాంకేతికత, లాజిస్టిక్స్ మరియు నమ్మకంతో నిర్మించారు.",
+    forFarmers: "రైతుల కోసం",
+    growMoreEarnMore: "ఎక్కువ పండించండి. ఎక్కువ సంపాదించండి.",
+    farmerDesc: "మధ్యవర్తులను తొలగిస్తాము.",
+    predictiveAI: "ప్రిడిక్టివ్ AI",
+    predictiveAIDesc: "ఏమి పండించాలో తెలుసుకోండి.",
+    directAccess: "ప్రత్యక్ష ప్రాప్యత",
+    directAccessDesc: "ఇళ్లకు నేరుగా అమ్మండి.",
+    fairPricing: "సరసమైన ధర",
+    fairPricingDesc: "మీ సొంత ధరలను నిర్ణయించండి.",
+    forCustomers: "వినియోగదారుల కోసం",
+    freshHealthy: "తాజా, ఆరోగ్యకరమైన, చౌకైన.",
+    customerDesc: "పొలాన్ని మీ డైనింగ్ టేబుల్‌కి తీసుకురండి.",
+    harvestedToday: "ఈ రోజు పండించినవి",
+    harvestedTodayDesc: "డెలివరీకి కొద్ది గంటల ముందు కోసినవి.",
+    lowerPrices: "తక్కువ ధరలు",
+    lowerPricesDesc: "అందరికీ అందుబాటులో.",
+    fullTransparency: "పూర్తి పారదర్శకత",
+    fullTransparencyDesc: "మీ ఆహారాన్ని ఎవరు పండించారో తెలుసుకోండి.",
+    theConnection: "కనెక్షన్",
+    symbioticRel: "సహజీవన సంబంధం.",
+    connectionDesc: "రైతు సేతు కేవలం యాప్ కాదు; అదొక ఉద్యమం.",
+    smartLogistics: "స్మార్ట్ లాజిస్టిక్స్",
+    smartLogisticsDesc: "వేగవంతమైన, పర్యావరణ అనుకూల రవాణా.",
+    sustainableFuture: "స్థిరమైన భవిష్యత్తు",
+    sustainableFutureDesc: "తక్కువ వ్యర్థాలు, మెరుగైన నేల.",
+    chooseRole: "మీ పాత్రను ఎంచుకోండి",
+    customerPortalDesc: "తాజా ఉత్పత్తులను బ్రౌజ్ చేయండి",
+    farmerPortalDesc: "పంటలను జాబితా చేయండి, AI సూచనలను పొందండి",
+    agentPortalDesc: "డెలివరీలను నిర్వహించండి",
+    adminPortalDesc: "ప్లాట్‌ఫారమ్‌ను పర్యవేక్షించండి",
+    whyRythuSethu: "రైతు సేతు ఎందుకు?",
+    aiCropSuggest: "AI పంట సూచనలు",
+    aiCropSuggestDesc: "ML-ఆధారిత సిఫార్సులు",
+    liveMapTracking: "లైవ్ మ్యాప్ ట్రాకింగ్",
+    liveMapTrackingDesc: "మీ డెలివరీని రియల్ టైమ్‌లో ట్రాక్ చేయండి",
+    voiceInput: "వాయిస్ ఇన్‌పుట్",
+    voiceInputDesc: "స్థానిక భాషలో మాట్లాడండి",
+    demandForecastDescLanding: "ఏ పంటలు బాగా అమ్ముడవుతాయో తెలుసుకోండి",
+    organicCertified: "ఆర్గానిక్ సర్టిఫైడ్",
+    organicCertifiedDesc: "ధృవీకరించబడిన సేంద్రీయ ఉత్పత్తులు",
+    instantPayments: "తక్షణ చెల్లింపులు",
+    instantPaymentsDesc: "UPI, కార్డ్ మరియు COD",
   },
   hi: {
     appName: "रैतु सेतु",
@@ -312,6 +402,51 @@ const translations = {
     cancel: 'रद्द करें',
     confirm: 'पुष्टि करें',
     printBill: 'बिल प्रिंट करें',
+    theVision: "दृष्टिकोण",
+    farmersBridge: "किसान का पुल",
+    visionDesc: "जैसे प्राचीन राम सेतु को दो भूमियों को जोड़ने के लिए पत्थर-दर-पत्थर बनाया गया था, वैसे ही रैतु सेतु को तकनीक, रसद और विश्वास से बनाया गया है।",
+    forFarmers: "किसानों के लिए",
+    growMoreEarnMore: "अधिक उगाएं। अधिक कमाएं।",
+    farmerDesc: "हम बिचौलियों को खत्म करते हैं।",
+    predictiveAI: "अनुमानित AI",
+    predictiveAIDesc: "जानें कि क्या रोपना है।",
+    directAccess: "सीधी पहुँच",
+    directAccessDesc: "सीधे घरों में बेचें।",
+    fairPricing: "उचित मूल्य",
+    fairPricingDesc: "अपनी खुद की कीमतें तय करें।",
+    forCustomers: "ग्राहकों के लिए",
+    freshHealthy: "ताजा, स्वस्थ, किफायती।",
+    customerDesc: "खेत को सीधे अपने डाइनिंग टेबल पर लाएं।",
+    harvestedToday: "आज कटा हुआ",
+    harvestedTodayDesc: "डिलीवरी से कुछ घंटे पहले चुना गया।",
+    lowerPrices: "कम कीमतें",
+    lowerPricesDesc: "सभी के लिए किफायती।",
+    fullTransparency: "पूर्ण पारदर्शिता",
+    fullTransparencyDesc: "जानें कि आपका भोजन किसने उगाया है।",
+    theConnection: "कनेक्शन",
+    symbioticRel: "एक सहजीवी संबंध।",
+    connectionDesc: "रैतु सेतु सिर्फ एक ऐप नहीं है; यह एक आंदोलन है।",
+    smartLogistics: "स्मार्ट रसद",
+    smartLogisticsDesc: "तेज, पर्यावरण के अनुकूल परिवहन।",
+    sustainableFuture: "टिकाऊ भविष्य",
+    sustainableFutureDesc: "कम अपशिष्ट, बेहतर मिट्टी।",
+    chooseRole: "अपनी भूमिका चुनें",
+    customerPortalDesc: "ताजा उपज ब्राउज़ करें",
+    farmerPortalDesc: "फसलें सूचीबद्ध करें, AI सुझाव प्राप्त करें",
+    agentPortalDesc: "डिलीवरी प्रबंधित करें",
+    adminPortalDesc: "मंच की निगरानी करें",
+    whyRythuSethu: "रैतु सेतु क्यों?",
+    aiCropSuggest: "AI फसल सुझाव",
+    aiCropSuggestDesc: "एमएल-संचालित सिफारिशें",
+    liveMapTracking: "लाइव मैप ट्रैकिंग",
+    liveMapTrackingDesc: "रीयल-टाइम में अपनी डिलीवरी ट्रैक करें",
+    voiceInput: "आवाज इनपुट",
+    voiceInputDesc: "स्थानीय भाषा में बात करें",
+    demandForecastDescLanding: "जानें कि कौन सी फसलें सबसे अच्छी बिकेंगी",
+    organicCertified: "जैविक प्रमाणित",
+    organicCertifiedDesc: "सत्यापित जैविक उपज",
+    instantPayments: "त्वरित भुगतान",
+    instantPaymentsDesc: "यूपीआई, कार्ड और सीओडी",
   },
   kn: {
     appName: "ರೈತು ಸೇತು",
@@ -416,6 +551,51 @@ const translations = {
     cancel: 'ರದ್ದುಮಾಡು',
     confirm: 'ಖಚಿತಪಡಿಸಿ',
     printBill: 'ಬಿಲ್ ಮುದ್ರಿಸಿ',
+    theVision: "ದೃಷ್ಟಿಕೋನ",
+    farmersBridge: "ರೈತರ ಸೇತುವೆ",
+    visionDesc: "ಪ್ರಾಚೀನ ರಾಮ ಸೇತುವೆಯಂತೆ, ರೈತು ಸೇತುವನ್ನು ತಂತ್ರಜ್ಞಾನ, ಲಾಜಿಸ್ಟಿಕ್ಸ್ ಮತ್ತು ನಂಬಿಕೆಯಿಂದ ನಿರ್ಮಿಸಲಾಗಿದೆ.",
+    forFarmers: "ರೈತರಿಗಾಗಿ",
+    growMoreEarnMore: "ಹೆಚ್ಚು ಬೆಳೆಯಿರಿ. ಹೆಚ್ಚು ಗಳಿಸಿ.",
+    farmerDesc: "ನಾವು ಮಧ್ಯವರ್ತಿಗಳನ್ನು ತೆಗೆದುಹಾಕುತ್ತೇವೆ.",
+    predictiveAI: "ಪೂರ್ವಸೂಚಕ AI",
+    predictiveAIDesc: "ಏನು ನೆಡಬೇಕು ಎಂದು ತಿಳಿಯಿರಿ.",
+    directAccess: "ನೇರ ಪ್ರವೇಶ",
+    directAccessDesc: "ಮನೆಗಳಿಗೆ ನೇರವಾಗಿ ಮಾರಾಟ ಮಾಡಿ.",
+    fairPricing: "ನ್ಯಾಯಯುತ ಬೆಲೆ",
+    fairPricingDesc: "ನಿಮ್ಮ ಸ್ವಂತ ಬೆಲೆಗಳನ್ನು ನಿಗದಿಪಡಿಸಿ.",
+    forCustomers: "ಗ್ರಾಹಕರಿಗಾಗಿ",
+    freshHealthy: "ತಾಜಾ, ಆರೋಗ್ಯಕರ, ಕೈಗೆಟಕುವ.",
+    customerDesc: "ಹೊಲವನ್ನು ನಿಮ್ಮ ಡೈನಿಂಗ್ ಟೇಬಲ್‌ಗೆ ತರಲು.",
+    harvestedToday: "ಇಂದು ಕಟಾವು ಮಾಡಿದ",
+    harvestedTodayDesc: "ವಿತರಣೆಗೆ ಕೆಲವೇ ಗಂಟೆಗಳ ಮೊದಲು ಆರಿಸಲಾಗಿದೆ.",
+    lowerPrices: "ಕಡಿಮೆ ಬೆಲೆಗಳು",
+    lowerPricesDesc: "ಎಲ್ಲರಿಗೂ ಕೈಗೆಟಕುವಂತಿದೆ.",
+    fullTransparency: "ಸಂಪೂರ್ಣ ಪಾರದರ್ಶಕತೆ",
+    fullTransparencyDesc: "ನಿಮ್ಮ ಆಹಾರವನ್ನು ಯಾರು ಬೆಳೆದಿದ್ದಾರೆಂದು ತಿಳಿಯಿರಿ.",
+    theConnection: "ಸಂಪರ್ಕ",
+    symbioticRel: "ಸಹಜೀವನದ ಸಂಬಂಧ.",
+    connectionDesc: "ರೈತು ಸೇತು ಕೇವಲ ಅಪ್ಲಿಕೇಶನ್ ಅಲ್ಲ; ಅದೊಂದು ಚಳುವಳಿ.",
+    smartLogistics: "ಸ್ಮಾರ್ಟ್ ಲಾಜಿಸ್ಟಿక్స్",
+    smartLogisticsDesc: "ವೇಗದ, ಪರಿಸರ ಸ್ನೇಹಿ ಸಾರಿಗೆ.",
+    sustainableFuture: "ಸುಸ್ಥಿರ ಭವಿಷ್ಯ",
+    sustainableFutureDesc: "ಕಡಿಮೆ ತ್ಯಾಜ್ಯ, ಉತ್ತಮ ಮಣ್ಣು.",
+    chooseRole: "ನಿಮ್ಮ ಪಾತ್ರವನ್ನು ಆರಿಸಿ",
+    customerPortalDesc: "ತಾಜಾ ಉತ್ಪನ್ನಗಳನ್ನು ಬ್ರೌಸ್ ಮಾಡಿ",
+    farmerPortalDesc: "ಬೆಳೆಗಳನ್ನು ಪಟ್ಟಿ ಮಾಡಿ, AI ಸಲಹೆಗಳನ್ನು ಪಡೆಯಿರಿ",
+    agentPortalDesc: "ವಿತರಣೆಗಳನ್ನು ನಿರ್ವಹಿಸಿ",
+    adminPortalDesc: "ಪ್ಲಾಟ್‌ಫಾರ್ಮ್ ಅನ್ನು ಮೇಲ್ವಿಚಾರಣೆ ಮಾಡಿ",
+    whyRythuSethu: "ರೈತು ಸೇತು ಏಕೆ?",
+    aiCropSuggest: "AI ಬೆಳೆ ಸಲಹೆಗಳು",
+    aiCropSuggestDesc: "ಎಂಎಲ್-ಚಾಲಿತ ಶಿಫಾರಸುಗಳು",
+    liveMapTracking: "ಲೈವ್ ಮ್ಯಾಪ್ ಟ್ರ್ಯಾಕಿಂಗ್",
+    liveMapTrackingDesc: "ನಿಮ್ಮ ವಿತರಣೆಯನ್ನು ನೈಜ ಸಮಯದಲ್ಲಿ ಟ್ರ್ಯಾಕ್ ಮಾಡಿ",
+    voiceInput: "ಧ್ವನಿ ಇನ್ಪುಟ್",
+    voiceInputDesc: "ಸ್ಥಳೀಯ ಭಾಷೆಯಲ್ಲಿ ಮಾತನಾಡಿ",
+    demandForecastDescLanding: "ಯಾವ ಬೆಳೆಗಳು ಉತ್ತಮವಾಗಿ ಮಾರಾಟವಾಗುತ್ತವೆ ಎಂಬುದನ್ನು ತಿಳಿಯಿರಿ",
+    organicCertified: "ಸಾವಯವ ಪ್ರಮಾಣೀಕೃತ",
+    organicCertifiedDesc: "ಪರಿಶೀಲಿಸಿದ ಸಾವಯವ ಉತ್ಪನ್ನ",
+    instantPayments: "ತ್ವರಿತ ಪಾವತಿಗಳು",
+    instantPaymentsDesc: "ಯುಪಿಐ, कार्ड और सीओडी",
   },
   ta: {
     appName: "ரைத்து சேது",
@@ -520,6 +700,51 @@ const translations = {
     cancel: 'ரத்து செய்',
     confirm: 'உறுதிப்படுத்து',
     printBill: 'ரசீதை அச்சிடு',
+    theVision: "பார்வை",
+    farmersBridge: "விவசாயியின் பாலம்",
+    visionDesc: "பழங்கால ராமர் பாலத்தைப் போல, ரைத்து சேது தொழில்நுட்பம், தளவாடங்கள் மற்றும் நம்பிக்கையால் உருவாக்கப்பட்டுள்ளது.",
+    forFarmers: "விவசாயிகளுக்காக",
+    growMoreEarnMore: "அதிகம் வளருங்கள். அதிகம் சம்பாதியுங்கள்.",
+    farmerDesc: "இடைத்தரகர்களை நாங்கள் அகற்றுகிறோம்.",
+    predictiveAI: "முன்கணிப்பு AI",
+    predictiveAIDesc: "என்ன நட வேண்டும் என்பதை தெரிந்து கொள்ளுங்கள்.",
+    directAccess: "நேரடி அணுகல்",
+    directAccessDesc: "நேரடியாக வீடுகளுக்கு விற்கவும்.",
+    fairPricing: "நியாயமான விலை",
+    fairPricingDesc: "உங்கள் சொந்த விலைகளை நிர்ணயிக்கவும்.",
+    forCustomers: "வாடிக்கையாளர்களுக்காக",
+    freshHealthy: "புதிய, ஆரோக்கியமான, மலிவான.",
+    customerDesc: "பண்ணையை உங்கள் சாப்பாட்டு மேசைக்கு கொண்டு வாருங்கள்.",
+    harvestedToday: "இன்று அறுவடை செய்யப்பட்டது",
+    harvestedTodayDesc: "டெலிவரிக்கு சில மணிநேரங்களுக்கு முன்பு எடுக்கப்பட்டது.",
+    lowerPrices: "குறைந்த விலைகள்",
+    lowerPricesDesc: "அனைவருக்கும் மலிவானது.",
+    fullTransparency: "முழு வெளிப்படைத்தன்மை",
+    fullTransparencyDesc: "உங்கள் உணவை யார் வளர்த்தார்கள் என்பதை தெரிந்து கொள்ளுங்கள்.",
+    theConnection: "இணைப்பு",
+    symbioticRel: "ஒரு கூட்டுறவு உறவு.",
+    connectionDesc: "ரைத்து சேது ஒரு பயன்பாடு அல்ல; அது ஒரு இயக்கம்.",
+    smartLogistics: "ஸ்மார்ட் லாஜிஸ்டிக்ஸ்",
+    smartLogisticsDesc: "வேகமான, சுற்றுச்சூழல் நட்பு போக்குவரத்து.",
+    sustainableFuture: "நிலையான எதிர்காலம்",
+    sustainableFutureDesc: "குறைந்த கழிவுகள், சிறந்த மண்.",
+    chooseRole: "உங்கள் பங்கைத் தேர்வுசெய்க",
+    customerPortalDesc: "புதிய பொருட்களை உலாவவும்",
+    farmerPortalDesc: "பயிர்களை பட்டியலிடுங்கள், AI ஆலோசனைகளைப் பெறுங்கள்",
+    agentPortalDesc: "டெலிவரிகளை நிர்வகிக்கவும்",
+    adminPortalDesc: "தளத்தை கண்காணிக்கவும்",
+    whyRythuSethu: "ரைத்து சேது ஏன்?",
+    aiCropSuggest: "AI பயிர் ஆலோசனைகள்",
+    aiCropSuggestDesc: "எம்எல் அடிப்படையிலான பரிந்துரைகள்",
+    liveMapTracking: "நேரடி வரைபடக் கண்காணிப்பு",
+    liveMapTrackingDesc: "உங்கள் டெலிவரியை நிகழ்நேரத்தில் கண்காணிக்கவும்",
+    voiceInput: "குரல் உள்ளீடு",
+    voiceInputDesc: "உள்ளூர் மொழியில் பேசுங்கள்",
+    demandForecastDescLanding: "எந்தப் பயிர்கள் சிறப்பாக விற்கப்படும் என்பதைத் தெரிந்துகொள்ளுங்கள்",
+    organicCertified: "ஆர்கானிக் சான்றிதழ்",
+    organicCertifiedDesc: "சரிபார்க்கப்பட்ட ஆர்கானிக் தயாரிப்புகள்",
+    instantPayments: "உடனடி பணம் செலுத்துதல்",
+    instantPaymentsDesc: "யுபிஐ, அட்டை மற்றும் சிஓடி",
   },
 };
 
@@ -531,7 +756,44 @@ export function LangProvider({ children }) {
   const changeLang = (l) => {
     setLang(l);
     localStorage.setItem("lang", l);
+
+    // Map our app language codes to Google Translate codes
+    const GT_LANG_MAP = {
+      en: "en", hi: "hi", te: "te", ta: "ta", kn: "kn",
+      ml: "ml", mr: "mr", gu: "gu", bn: "bn", pa: "pa",
+      or: "or", as: "as", ur: "ur"
+    };
+    const gtLang = GT_LANG_MAP[l] || "en";
+
+    if (gtLang === "en") {
+      // Restore to original English
+      const iframe = document.querySelector(".goog-te-banner-frame");
+      if (iframe) iframe.style.display = "none";
+      const restoreLink = document.querySelector(".goog-te-gadget a");
+      if (restoreLink) restoreLink.click();
+    } else if (typeof window._triggerGoogleTranslate === "function") {
+      window._triggerGoogleTranslate(gtLang);
+    } else {
+      window._pendingGTLang = gtLang;
+    }
   };
+
+  // Enforce removal of the Google Translate top banner visually
+  useEffect(() => {
+    const style = document.createElement("style");
+    style.innerHTML = `
+      body { top: 0px !important; position: static !important; }
+      .goog-te-banner-frame { display: none !important; }
+      .skiptranslate { display: none !important; }
+    `;
+    document.head.appendChild(style);
+
+    // Initial load language trigger
+    if (lang !== "en") {
+      changeLang(lang);
+    }
+  }, []);
+
 
   const t = (key) => translations[lang]?.[key] || translations["en"][key] || key;
 
@@ -543,3 +805,4 @@ export function LangProvider({ children }) {
 }
 
 export const useLang = () => useContext(LangContext);
+export { LangContext };

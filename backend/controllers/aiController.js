@@ -17,31 +17,55 @@ export const parseIntent = async (req, res) => {
         
         if (context === "farmer_add_crop") {
           prompt = `
-          You are an AI assistant for a farming app. Extract the crop details from the user's text and output ONLY a valid JSON object. Do not include markdown code blocks like \`\`\`json.
+          You are an advanced AI assistant for a farming app. Analyze the following conversational input and extract crop listing details. The user might use complex, multi-field conversational inputs.
           Text: "${text}"
           
           Required JSON structure:
           {
-            "name": "crop name (e.g., Tomato)",
-            "quantity": number (e.g., 50),
-            "unit": "kg" or "tons" or "liters",
-            "price": number (e.g., 30),
-            "isOrganic": boolean (true if mentioned organic, natural, pesticide-free)
+            "name": "crop name",
+            "quantity": number,
+            "unit": "kg", "tons", "liters",
+            "price": number,
+            "isOrganic": boolean,
+            "isPesticideFree": boolean,
+            "location": "location if mentioned",
+            "description": "any extra descriptive text or quality claims"
           }
-          If you cannot find a value, use null or false.
+          If you cannot find a value, use null or false. Respond ONLY with valid JSON.
           `;
         } else if (context === "marketplace_search") {
           prompt = `
-          You are an AI assistant for a farming app marketplace. Extract the search intent from the user's text and output ONLY a valid JSON object. Do not include markdown code blocks.
+          You are an advanced AI assistant for a farming app marketplace. Analyze the conversational search intent. The user might ask for complex filters like "I want cheap organic tomatoes near me".
           Text: "${text}"
           
           Required JSON structure:
           {
-            "searchQuery": "main item to search for (e.g., apples, tomatoes)",
+            "searchQuery": "main item",
             "category": "vegetable", "fruit", "grain", "dairy", "pulse", "spice" or "all",
-            "isOrganic": boolean (true if they specifically asked for organic)
+            "isOrganic": boolean,
+            "isPesticideFree": boolean,
+            "maxPrice": number or null,
+            "maxDistance": number or null
           }
-          If you cannot find a value, use null.
+          If you cannot find a value, use null. Respond ONLY with valid JSON.
+          `;
+        } else if (context === "omnipresent_farmer") {
+          prompt = `
+          You are an omnipresent AI assistant for a farming dashboard. Analyze the following user input and determine their intent.
+          Text: "${text}"
+
+          Possible Intents:
+          1. "navigate_tab": User wants to see analytics, overview, orders, or crops (e.g. "show my analytics", "view orders", "go back home").
+          2. "add_crop": User wants to add or list a crop (e.g. "I want to sell tomatoes").
+          3. "farming_doubt": User is asking a question about farming, crops, weather, or pests (e.g. "what pesticide should I use for tomatoes?", "how to grow rice?").
+
+          Required JSON structure:
+          {
+            "intent": "navigate_tab" | "add_crop" | "farming_doubt" | "unknown",
+            "targetTab": "overview" | "crops" | "orders" | "analytics" (ONLY if intent is navigate_tab, else null),
+            "aiAnswer": "A short, helpful 1-2 sentence answer to their farming doubt" (ONLY if intent is farming_doubt, else null)
+          }
+          Respond ONLY with valid JSON.
           `;
         } else {
           prompt = `Extract intent from: "${text}". Output JSON.`;
@@ -79,6 +103,21 @@ export const parseIntent = async (req, res) => {
       return res.json({ source: "local_heuristic", data: { reply: "Thank you! I'm here to make things easier for you." } });
     }
 
+    if (context === "omnipresent_farmer") {
+      // Local fallback for omnipresent
+      if (lowerText.match(/(analytics|stats|overview|dashboard|home)/)) {
+        return res.json({ source: "local_heuristic", data: { intent: "navigate_tab", targetTab: "analytics" } });
+      } else if (lowerText.match(/(order|orders|sales)/)) {
+        return res.json({ source: "local_heuristic", data: { intent: "navigate_tab", targetTab: "orders" } });
+      } else if (lowerText.match(/(crop|crops|list|sell|add)/)) {
+        return res.json({ source: "local_heuristic", data: { intent: "add_crop" } });
+      } else if (lowerText.match(/(how|what|why|pesticide|fertilizer|grow|weather)/)) {
+        return res.json({ source: "local_heuristic", data: { intent: "farming_doubt", aiAnswer: "That is a great question! For best results, use organic compost and monitor soil moisture. (Note: Please set your Gemini API key for advanced AI answers)." } });
+      } else {
+        return res.json({ source: "local_heuristic", data: { intent: "unknown", reply: "I am your Omnipresent Assistant. You can ask me to show analytics, add crops, or ask farming questions!" } });
+      }
+    }
+
     if (context === "farmer_add_crop") {
       // Multilingual Crop Dictionary
       const cropsDict = {
@@ -93,6 +132,10 @@ export const parseIntent = async (req, res) => {
       };
 
       // Try to extract quantity (handles English and basic numeric)
+      // Enhanced to support "fifty", "two hundred", etc.
+      const wordToNum = {"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10,"twenty":20,"thirty":30,"forty":40,"fifty":50,"sixty":60,"seventy":70,"eighty":80,"ninety":90,"hundred":100};
+      let qtyFound = false;
+      
       const qtyMatch = lowerText.match(/(\d+)\s*(kg|kilos|kilograms|tons|tonnes|liters|l|కేజీలు|కిలోలు|किलो)/i);
       if (qtyMatch) {
         parsedData.quantity = parseInt(qtyMatch[1], 10);
@@ -100,12 +143,33 @@ export const parseIntent = async (req, res) => {
         if (unit.startsWith('k') || unit.includes('కేజీ') || unit.includes('కిలో') || unit.includes('किलो')) parsedData.unit = 'kg';
         else if (unit.startsWith('t')) parsedData.unit = 'tons';
         else if (unit.startsWith('l')) parsedData.unit = 'liters';
+        qtyFound = true;
+      } else {
+        // Word match
+        const wordQtyMatch = lowerText.match(/(one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\s*(kg|kilos|tons|liters|l)/i);
+        if (wordQtyMatch) {
+          parsedData.quantity = wordToNum[wordQtyMatch[1].toLowerCase()];
+          parsedData.unit = wordQtyMatch[2].toLowerCase().startsWith('t') ? 'tons' : 'kg';
+          qtyFound = true;
+        }
       }
 
       // Try to extract price
       const priceMatch = lowerText.match(/(?:for|at|rs\.?|rupees|₹|inr|రూపాయలు|रुपये)\s*(\d+)/i) || lowerText.match(/(\d+)\s*(?:rs|rupees|bucks|రూపాయలు|रुपये)/i);
       if (priceMatch) {
         parsedData.price = parseInt(priceMatch[1], 10);
+      } else {
+        // Extract isolated numbers that aren't quantity
+        const numbers = lowerText.match(/\b\d+\b/g);
+        if (numbers && numbers.length > 0) {
+          if (!qtyFound && numbers.length === 1) {
+            parsedData.quantity = parseInt(numbers[0], 10);
+            parsedData.unit = 'kg';
+          } else if (qtyFound && numbers.length >= 1) {
+             const priceCandidate = numbers.find(n => parseInt(n, 10) !== parsedData.quantity);
+             if (priceCandidate) parsedData.price = parseInt(priceCandidate, 10);
+          }
+        }
       }
 
       // Try to extract organic
@@ -131,6 +195,17 @@ export const parseIntent = async (req, res) => {
         }
       }
 
+      // Check for missing fields for guided conversational flow
+      if (!parsedData.name) {
+        parsedData.reply = "What crop would you like to sell?";
+      } else if (!parsedData.quantity && !parsedData.price) {
+        parsedData.reply = `Great! You want to sell ${parsedData.name}. How much quantity do you have, and at what price?`;
+      } else if (!parsedData.quantity) {
+        parsedData.reply = `You want to sell ${parsedData.name} at ${parsedData.price} rupees. How many kg or tons do you have?`;
+      } else if (!parsedData.price) {
+        parsedData.reply = `You have ${parsedData.quantity} ${parsedData.unit || 'kg'} of ${parsedData.name}. At what price do you want to sell it per ${parsedData.unit || 'kg'}?`;
+      }
+
     } else if (context === "marketplace_search") {
       parsedData.isOrganic = /(organic|natural)/i.test(lowerText);
       
@@ -140,11 +215,11 @@ export const parseIntent = async (req, res) => {
       else parsedData.category = "all";
 
       // Extract search query
-      const queryMatch = lowerText.match(/(?:find|search|show me|looking for)\s+(?:some\s+)?(?:fresh\s+)?(?:organic\s+)?([a-z\s]+)/i);
+      const queryMatch = lowerText.match(/(?:find|search|show me|looking for|want|buy)\s+(?:some\s+)?(?:fresh\s+)?(?:organic\s+)?([a-z\s]+)/i);
       if (queryMatch) {
-        parsedData.searchQuery = queryMatch[1].trim();
+        parsedData.searchQuery = queryMatch[1].trim().replace(/(please|now|fast|cheap|bulk)/gi, '').trim();
       } else {
-        parsedData.searchQuery = text.replace(/(find|search|show me|looking for|some|fresh|organic)/gi, "").trim();
+        parsedData.searchQuery = text.replace(/(find|search|show me|looking for|some|fresh|organic|i want|buy|to)/gi, "").trim();
       }
     }
 

@@ -2,6 +2,7 @@ import express from "express";
 import User from "../models/User.js";
 import Crop from "../models/Crop.js";
 import Order from "../models/Order.js";
+import GlobalConfig from "../models/GlobalConfig.js";
 
 const router = express.Router();
 
@@ -26,6 +27,17 @@ router.get("/stats", async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// ── FESTIVAL CONFIG ──
+router.get("/festival", async (req, res) => {
+  try {
+    let config = await GlobalConfig.findOne();
+    if (!config) config = { isFestivalActive: false, discountPercentage: 10, festivalMessage: "" };
+    res.json(config);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

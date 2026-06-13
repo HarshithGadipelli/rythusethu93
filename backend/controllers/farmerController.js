@@ -26,6 +26,9 @@ export const addCrop = async (req, res) => {
     if (cropData.isOrganic === 'true' || cropData.isOrganic === true) cropData.isOrganic = true;
     else cropData.isOrganic = false;
 
+    if (cropData.isPesticideFree === 'true' || cropData.isPesticideFree === true) cropData.isPesticideFree = true;
+    else cropData.isPesticideFree = false;
+
     const crop = await Crop.create(cropData);
     
     // Emit real-time event

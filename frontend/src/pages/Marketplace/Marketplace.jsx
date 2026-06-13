@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from "react";
-import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
+import { BASE_URL } from '../../api/api';
+import { useState, useEffect, useRef, useCallback } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import API from "../../api/api";
@@ -8,9 +8,17 @@ import { useLang } from "../../context/LangContext";
 import { useVoiceInput } from "../../utils/useVoiceInput";
 import AutoSuggestInput from "../../components/AutoSuggestInput";
 import { io } from "socket.io-client";
-import { parseSpokenNumber } from "../../utils/voiceParser";
+import { parseSpokenNumber, playTTS } from "../../utils/voiceParser";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, Map as MapIcon, List, ShoppingBag, Truck, PackageCheck, Zap } from "lucide-react";
+import { Search, Map as MapIcon, List, ShoppingBag, Truck, PackageCheck, Package, Users, Zap, Filter, X, MapPin, Leaf, Shield, ArrowUpDown, ChevronDown, ChevronUp, Star, Sparkles, LocateFixed, DollarSign, SlidersHorizontal, Navigation, Volume2 } from "lucide-react";
+import LiveMapModal from "../../components/LiveMapModal";
+import PaymentModal from "../../components/PaymentModal";
+import useMarketAudio from "../../hooks/useMarketAudio";
+import MarketplaceMap from "../../components/MarketplaceMap";
+import LocationButton from "../../components/LocationButton";
+import VoiceMicButton from "../../components/VoiceMicButton";
+
+
 
 // Fix leaflet default icons
 delete L.Icon.Default.prototype._getIconUrl;
@@ -46,7 +54,7 @@ const farmerIcon = L.divIcon({
 
 // Haversine distance calculation
 function haversineDistance(lat1, lon1, lat2, lon2) {
-  if (!lat1 || !lon1 || !lat2 || !lon2) return 0;
+  if (!lat1 || !lon1 || !lat2 || !lon2) return null;
   const R = 6371;
   const dLat = (lat2 - lat1) * Math.PI / 180;
   const dLon = (lon2 - lon1) * Math.PI / 180;
@@ -76,10 +84,77 @@ function MapInvalidator() {
   return null;
 }
 
+// ─── Trust Score Badge Component ───
+function TrustBadge({ trust, size = "sm" }) {
+  if (!trust) return null;
+  
+  const gradeColors = {
+    Platinum: { bg: "linear-gradient(135deg, #7c3aed, #a855f7)", text: "#fff", border: "#c084fc", glow: "rgba(124, 58, 237, 0.3)" },
+    Gold:     { bg: "linear-gradient(135deg, #d97706, #f59e0b)", text: "#fff", border: "#fbbf24", glow: "rgba(217, 119, 6, 0.3)" },
+    Silver:   { bg: "linear-gradient(135deg, #6b7280, #9ca3af)", text: "#fff", border: "#d1d5db", glow: "rgba(107, 114, 128, 0.2)" },
+    Bronze:   { bg: "linear-gradient(135deg, #c2410c, #ea580c)", text: "#fff", border: "#fb923c", glow: "rgba(194, 65, 12, 0.3)" },
+    New:      { bg: "linear-gradient(135deg, #16a34a, #22c55e)", text: "#fff", border: "#4ade80", glow: "rgba(22, 163, 74, 0.2)" },
+  };
+
+  const colors = gradeColors[trust.grade] || gradeColors.New;
+  const isSmall = size === "sm";
+
+  return (
+    <div style={{
+      display: "inline-flex",
+      alignItems: "center",
+      gap: isSmall ? "0.3rem" : "0.5rem",
+      background: colors.bg,
+      color: colors.text,
+      padding: isSmall ? "0.2rem 0.6rem" : "0.35rem 0.85rem",
+      borderRadius: "100px",
+      fontSize: isSmall ? "0.7rem" : "0.8rem",
+      fontWeight: 700,
+      border: `1px solid ${colors.border}`,
+      boxShadow: `0 2px 8px ${colors.glow}`,
+      letterSpacing: "0.02em",
+      whiteSpace: "nowrap"
+    }} title={`Trust Score: ${trust.score}/100 — ${trust.label}`}>
+      <span>{trust.emoji}</span>
+      <span>{trust.score}</span>
+      {!isSmall && <span style={{ opacity: 0.85, fontSize: "0.7rem" }}>/ 100</span>}
+    </div>
+  );
+}
+
+// ─── Distance Badge ───
+function DistanceBadge({ distance }) {
+  if (distance === null || distance === undefined) return null;
+  const rounded = Math.round(distance * 10) / 10;
+  return (
+    <span style={{
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "0.25rem",
+      background: "rgba(59, 130, 246, 0.1)",
+      color: "#2563eb",
+      padding: "0.2rem 0.55rem",
+      borderRadius: "100px",
+      fontSize: "0.72rem",
+      fontWeight: 600,
+      border: "1px solid rgba(59, 130, 246, 0.2)"
+    }}>
+      <MapPin size={11} /> {rounded} km
+    </span>
+  );
+}
+
+import CustomerOrders from "./CustomerOrders";
+import CustomerGroups from "./CustomerGroups";
+import RythuSethuAnimation from "../../components/RythuSethuAnimation";
+import FarmTourModal from "../../components/FarmTourModal";
+
 export default function Marketplace() {
   const { user } = useAuth();
   const { t, lang } = useLang();
   const { listening, activeField, interim, startListening } = useVoiceInput(lang);
+
+  const [mainTab, setMainTab] = useState("shop"); // "shop", "orders", "groups"
 
   const [crops, setCrops] = useState([]);
   const [filtered, setFiltered] = useState([]);
@@ -93,27 +168,105 @@ export default function Marketplace() {
   const [orderLng, setOrderLng] = useState(null);
   const [deliveryType, setDeliveryType] = useState("standard");
   const [paymentMethod, setPaymentMethod] = useState("cod");
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [usePoints, setUsePoints] = useState(false);
   const [loading, setLoading] = useState(true);
   const [ordering, setOrdering] = useState(false);
   const [msg, setMsg] = useState({ type:"", text:"" });
   const [nutritionData, setNutrition] = useState(null);
   const [nutLoading, setNutLoading] = useState(false);
+  const [priceTrends, setPriceTrends] = useState(null);
+  const [basketSuggestions, setBasketSuggestions] = useState([]);
+  const [basketLoading, setBasketLoading] = useState(false);
+  const [basketDataDriven, setBasketDataDriven] = useState(false);
   const [viewTab, setViewTab] = useState("list");
   const [showBill, setShowBill] = useState(null);
   const [myOrders, setMyOrders] = useState([]);
   const [showOrders, setShowOrders] = useState(false);
+  const [trackingOrder, setTrackingOrder] = useState(null);
+  const [showFarmTour, setShowFarmTour] = useState(null);
+  const [festivalConfig, setFestivalConfig] = useState(null);
+
+  // ─── Advanced Search State ───
+  const [showFilters, setShowFilters] = useState(false);
+  const [filterOrganic, setFilterOrganic] = useState(false);
+  const [filterPesticideFree, setFilterPesticideFree] = useState(false);
+  const [filterMinPrice, setFilterMinPrice] = useState("");
+  const [filterMaxPrice, setFilterMaxPrice] = useState("");
+  const [filterMaxDistance, setFilterMaxDistance] = useState("");
+  const [sortBy, setSortBy] = useState("newest");
+  const [customerLat, setCustomerLat] = useState(null);
+  const [customerLng, setCustomerLng] = useState(null);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationName, setLocationName] = useState("");
+  const [suggestions, setSuggestions] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [trustScores, setTrustScores] = useState({});
+  const [trustScoreDetail, setTrustScoreDetail] = useState(null);
+  const [activeFilterCount, setActiveFilterCount] = useState(0);
+  const searchRef = useRef(null);
+  const suggestionsTimeoutRef = useRef(null);
+
+  // ── Immersive Market Audio ──────────────────────────────────────────────
+  const { isActive: audioActive, toggle: toggleAudio, focusCrop, blurCrop } = useMarketAudio(crops, lang);
+
+  // Allow Navbar speaker button to toggle audio via custom event
+  useEffect(() => {
+    const handler = () => toggleAudio();
+    window.addEventListener("market_announcer_toggle", handler);
+    return () => window.removeEventListener("market_announcer_toggle", handler);
+  }, [toggleAudio]);
+
+  // Sync audioActive state back to Navbar so button icon stays in sync
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("market_audio_state", { detail: { isActive: audioActive } }));
+  }, [audioActive]);
 
   const CATS = ["all","vegetable","fruit","grain","pulse","spice","dairy","other"];
   const DELIVERY_BASE = 30;
   const DELIVERY_PER_KM = 5;
 
+  const DISTANCE_OPTIONS = [
+    { label: "Any", value: "" },
+    { label: "5 km", value: "5" },
+    { label: "10 km", value: "10" },
+    { label: "25 km", value: "25" },
+    { label: "50 km", value: "50" },
+    { label: "100 km", value: "100" },
+  ];
+
+  const SORT_OPTIONS = [
+    { label: "⏰ Newest First", value: "newest" },
+    { label: "💰 Price: Low → High", value: "price_asc" },
+    { label: "💸 Price: High → Low", value: "price_desc" },
+    { label: "📍 Distance: Nearest", value: "distance" },
+    { label: "🛡️ Trust Score", value: "trust_score" },
+    { label: "⭐ Rating", value: "rating" },
+  ];
+
+  // Count active filters
+  useEffect(() => {
+    let count = 0;
+    if (filterOrganic) count++;
+    if (filterPesticideFree) count++;
+    if (filterMinPrice) count++;
+    if (filterMaxPrice) count++;
+    if (filterMaxDistance) count++;
+    if (sortBy !== "newest") count++;
+    setActiveFilterCount(count);
+  }, [filterOrganic, filterPesticideFree, filterMinPrice, filterMaxPrice, filterMaxDistance, sortBy]);
+
   useEffect(() => { 
     fetchCrops();
+    fetchFestivalConfig();
     if (user) fetchMyOrders();
-    const socket = io("http://localhost:5000");
+    const socket = io(BASE_URL);
     socket.on("order_created", () => fetchCrops());
     socket.on("order_updated", () => { if (user) fetchMyOrders(); });
+    socket.on("festival_activated", (cfg) => {
+      if (cfg.isFestivalActive) setFestivalConfig(cfg);
+      else setFestivalConfig(null);
+    });
 
     // AI Autofill Listener
     const handleAIAutofill = (e) => {
@@ -132,12 +285,78 @@ export default function Marketplace() {
     };
   }, []);
 
+  // ─── Advanced filtering (client-side on the fetched crops) ───
   useEffect(() => {
     let f = [...crops];
+
+    // Category filter
     if (category !== "all") f = f.filter(c => c.category === category);
-    if (search.trim()) f = f.filter(c => c.name.toLowerCase().includes(search.toLowerCase()));
+
+    // Case-insensitive search (supports mixed case / capital letters)
+    if (search.trim()) {
+      const searchLower = search.trim().toLowerCase();
+      f = f.filter(c =>
+        c.name?.toLowerCase().includes(searchLower) ||
+        c.description?.toLowerCase().includes(searchLower) ||
+        c.category?.toLowerCase().includes(searchLower) ||
+        c.location?.toLowerCase().includes(searchLower)
+      );
+    }
+
+    // Organic filter
+    if (filterOrganic) {
+      f = f.filter(c => c.isOrganic);
+    }
+
+    // Pesticide-free filter
+    if (filterPesticideFree) {
+      f = f.filter(c => c.isPesticideFree || c.isOrganic);
+    }
+
+    // Price range filter
+    if (filterMinPrice) {
+      f = f.filter(c => c.price >= Number(filterMinPrice));
+    }
+    if (filterMaxPrice) {
+      f = f.filter(c => c.price <= Number(filterMaxPrice));
+    }
+
+    // Distance filter (requires customer location)
+    if (filterMaxDistance && customerLat && customerLng) {
+      const maxDist = Number(filterMaxDistance);
+      f = f.filter(c => {
+        const cLat = c.latitude || c.farmer?.latitude;
+        const cLng = c.longitude || c.farmer?.longitude;
+        const dist = haversineDistance(customerLat, customerLng, cLat, cLng);
+        return dist !== null && dist <= maxDist;
+      });
+    }
+
+    // Sorting
+    if (sortBy === "price_asc") {
+      f.sort((a, b) => (a.price || 0) - (b.price || 0));
+    } else if (sortBy === "price_desc") {
+      f.sort((a, b) => (b.price || 0) - (a.price || 0));
+    } else if (sortBy === "distance" && customerLat && customerLng) {
+      f.sort((a, b) => {
+        const dA = haversineDistance(customerLat, customerLng, a.latitude || a.farmer?.latitude, a.longitude || a.farmer?.longitude);
+        const dB = haversineDistance(customerLat, customerLng, b.latitude || b.farmer?.latitude, b.longitude || b.farmer?.longitude);
+        if (dA === null) return 1;
+        if (dB === null) return -1;
+        return dA - dB;
+      });
+    } else if (sortBy === "trust_score") {
+      f.sort((a, b) => {
+        const aFid = (a.farmer?._id || a.farmer)?.toString?.() || "";
+        const bFid = (b.farmer?._id || b.farmer)?.toString?.() || "";
+        return (trustScores[bFid]?.score || 0) - (trustScores[aFid]?.score || 0);
+      });
+    } else if (sortBy === "rating") {
+      f.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    }
+
     setFiltered(f);
-  }, [crops, search, category]);
+  }, [crops, search, category, filterOrganic, filterPesticideFree, filterMinPrice, filterMaxPrice, filterMaxDistance, sortBy, customerLat, customerLng, trustScores]);
 
   const fetchCrops = async () => {
     setLoading(true);
@@ -146,7 +365,29 @@ export default function Marketplace() {
       const available = res.data.filter(c => c.isAvailable !== false && c.quantity > 0);
       setCrops(available);
       setFiltered(available);
+
+      // Fetch trust scores for all farmers in the crops
+      const farmerIds = [...new Set(available.map(c => {
+        const fid = c.farmer?._id || c.farmer;
+        return typeof fid === "object" ? fid?.toString?.() : fid;
+      }).filter(Boolean))];
+
+      if (farmerIds.length > 0) {
+        try {
+          const tsRes = await API.post("/farmer/trust-scores-batch", { farmerIds });
+          setTrustScores(tsRes.data);
+        } catch {}
+      }
     } catch {} finally { setLoading(false); }
+  };
+
+  const fetchFestivalConfig = async () => {
+    try {
+      const res = await API.get("/public/festival");
+      if (res.data && res.data.isFestivalActive) {
+        setFestivalConfig(res.data);
+      }
+    } catch {}
   };
 
   const fetchMyOrders = async () => {
@@ -156,14 +397,77 @@ export default function Marketplace() {
     } catch {}
   };
 
+  // ─── Fetch search suggestions ───
+  const fetchSuggestions = useCallback(async (query) => {
+    if (!query || query.trim().length < 1) {
+      setSuggestions([]);
+      return;
+    }
+    try {
+      const res = await API.get(`/crops/suggestions?q=${encodeURIComponent(query)}`);
+      setSuggestions(res.data);
+      setShowSuggestions(true);
+    } catch {
+      setSuggestions([]);
+    }
+  }, []);
+
+  // Debounced suggestion fetching
+  const handleSearchChange = (val) => {
+    setSearch(val);
+    if (suggestionsTimeoutRef.current) clearTimeout(suggestionsTimeoutRef.current);
+    suggestionsTimeoutRef.current = setTimeout(() => fetchSuggestions(val), 250);
+  };
+
+  const applySuggestion = (sug) => {
+    setSearch(sug.searchQuery || sug.text);
+    if (sug.filter) {
+      if (sug.filter.isOrganic) setFilterOrganic(true);
+      if (sug.filter.isPesticideFree) setFilterPesticideFree(true);
+      if (sug.filter.maxPrice) setFilterMaxPrice(String(sug.filter.maxPrice));
+    }
+    setShowSuggestions(false);
+  };
+
+  // ─── Detect customer location ───
+  const detectCustomerLocation = () => {
+    if (!navigator.geolocation) { alert("Geolocation not supported"); return; }
+    setLocationLoading(true);
+    navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+      setCustomerLat(coords.latitude);
+      setCustomerLng(coords.longitude);
+      try {
+        const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}`);
+        const d = await r.json();
+        setLocationName(d.address?.city || d.address?.town || d.address?.village || d.display_name?.split(",")[0] || `${coords.latitude.toFixed(3)}, ${coords.longitude.toFixed(3)}`);
+      } catch { 
+        setLocationName(`${coords.latitude.toFixed(3)}, ${coords.longitude.toFixed(3)}`);
+      }
+      setLocationLoading(false);
+    }, () => { alert("Could not get location"); setLocationLoading(false); });
+  };
+
+  // ─── Reset all filters ───
+  const resetFilters = () => {
+    setFilterOrganic(false);
+    setFilterPesticideFree(false);
+    setFilterMinPrice("");
+    setFilterMaxPrice("");
+    setFilterMaxDistance("");
+    setSortBy("newest");
+    setSearch("");
+    setCategory("all");
+  };
+
   // Calculate delivery distance and charges
   const cropLat = selected?.latitude || selected?.farmer?.latitude;
   const cropLng = selected?.longitude || selected?.farmer?.longitude;
   const deliveryDistance = selected ? haversineDistance(
     cropLat, cropLng, orderLat, orderLng
-  ) : 0;
+  ) || 0 : 0;
   const deliveryCharges = deliveryType === "farm_pickup" ? 0 : Math.round(DELIVERY_BASE + (deliveryDistance * DELIVERY_PER_KM));
-  const subtotal = selected ? selected.price * orderQty : 0;
+  const selectedPrice = selected ? (festivalConfig ? Math.round(selected.price * (1 - festivalConfig.discountPercentage / 100)) : selected.price) : 0;
+  const subtotal = selected ? selectedPrice * orderQty : 0;
   const totalBeforeDiscount = subtotal + deliveryCharges;
   const maxPoints = Math.min(user?.rewardPoints || 0, totalBeforeDiscount);
   const pointsDiscount = usePoints ? maxPoints : 0;
@@ -173,16 +477,32 @@ export default function Marketplace() {
     setSelected(crop);
     setShowModal(true);
     setNutrition(null);
+    setPriceTrends(null);
+    setBasketSuggestions([]);
     setOrderQty(1);
     setDeliveryType("standard");
     setUsePoints(false);
     setShowBill(null);
     setMsg({ type:"", text:"" });
+    
     setNutLoading(true);
+    setBasketLoading(true);
+    
     try {
       const res = await API.post("/ml/nutrition", { crop: crop.name });
       setNutrition(res.data);
     } catch {} finally { setNutLoading(false); }
+
+    try {
+      const res = await API.post("/ml/market-basket", { crop: crop.name });
+      setBasketSuggestions(res.data.suggestions || []);
+      setBasketDataDriven((res.data.totalBaskets || 0) > 0);
+    } catch {} finally { setBasketLoading(false); }
+
+    try {
+      const res = await API.post("/ml/price-trends", { crop: crop.name });
+      setPriceTrends(res.data);
+    } catch {}
   };
 
   const detectLocation = () => {
@@ -200,53 +520,30 @@ export default function Marketplace() {
     }, () => { alert("Could not get location"); });
   };
 
-  const loadRazorpay = () => new Promise((resolve) => {
-    const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
+  // ─── View Trust Score Detail Modal ───
+  const viewTrustScore = async (farmerId) => {
+    try {
+      const res = await API.get(`/farmer/trust-score/${farmerId}`);
+      setTrustScoreDetail(res.data);
+    } catch {}
+  };
 
-  const placeOrder = async () => {
+  const placeOrder = () => {
     if (!user) { setMsg({ type:"error", text:"Please login to place an order." }); return; }
     if (orderQty < 1) { setMsg({ type:"error", text:"Quantity must be at least 1." }); return; }
     if (deliveryType !== "farm_pickup" && !orderAddr) { setMsg({ type:"error", text:"Please enter your delivery address." }); return; }
     setOrdering(true); setMsg({ type:"", text:"" });
     
-    try {
-      if (paymentMethod === "online") {
-        const isLoaded = await loadRazorpay();
-        if (!isLoaded) { setMsg({ type:"error", text:"Payment SDK failed. Are you online?" }); setOrdering(false); return; }
-        const orderRes = await API.post("/payment/razorpay/create-order", { amount: totalAmount });
-        const { id: order_id, currency, amount } = orderRes.data;
-        
-        const options = {
-          key: "rzp_test_MOCKKEYID",
-          amount: amount.toString(),
-          currency,
-          name: "Rythu Sethu",
-          description: `${orderQty} ${selected.unit||"kg"} of ${selected.name}`,
-          order_id,
-          handler: async function (response) {
-            try {
-              await API.post("/payment/razorpay/verify-payment", response);
-              await createPlatformOrder("online", "paid");
-            } catch { setMsg({ type:"error", text: "Payment verification failed." }); }
-          },
-          prefill: { name: user.name, email: user.email, contact: user.phone },
-          theme: { color: "#2d7a4f" }
-        };
-        const rzp = new window.Razorpay(options);
-        rzp.on("payment.failed", (res) => setMsg({ type:"error", text: "Payment failed: " + res.error.description }));
-        rzp.open();
-        setOrdering(false);
-      } else {
-        await createPlatformOrder("cod", "pending");
-      }
-    } catch (err) {
-      setMsg({ type:"error", text: err.response?.data?.error || "Order failed." });
-      setOrdering(false);
+    // Open the new sleek Payment Modal instead of Razorpay directly
+    setShowPaymentModal(true);
+  };
+
+  const handlePaymentSuccess = async (method) => {
+    setShowPaymentModal(false);
+    if (method === "cod") {
+      await createPlatformOrder("cod", "pending");
+    } else {
+      await createPlatformOrder(method, "paid");
     }
   };
 
@@ -275,7 +572,7 @@ export default function Marketplace() {
       cropName: selected.name,
       quantity: orderQty,
       unit: selected.unit || "kg",
-      unitPrice: selected.price,
+      unitPrice: selectedPrice,
       subtotal,
       deliveryType,
       deliveryCharges,
@@ -301,12 +598,26 @@ export default function Marketplace() {
     return lat !== undefined && lat !== null && lng !== undefined && lng !== null;
   });
 
+  // Helper: get distance for a crop
+  const getCropDistance = (crop) => {
+    if (!customerLat || !customerLng) return null;
+    const cLat = crop.latitude || crop.farmer?.latitude;
+    const cLng = crop.longitude || crop.farmer?.longitude;
+    return haversineDistance(customerLat, customerLng, cLat, cLng);
+  };
+
+  // Helper: get trust score for a crop's farmer
+  const getCropTrust = (crop) => {
+    const fid = (crop.farmer?._id || crop.farmer)?.toString?.() || "";
+    return trustScores[fid] || null;
+  };
+
   // Animation Variants
   const containerVariants = {
     hidden: { opacity: 0 },
     visible: {
       opacity: 1,
-      transition: { staggerChildren: 0.1 }
+      transition: { staggerChildren: 0.06 }
     }
   };
 
@@ -315,15 +626,137 @@ export default function Marketplace() {
     visible: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 300, damping: 24 } }
   };
 
+  // ─── Quick Filter Chips ───
+  const QuickFilterChips = () => (
+    <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.75rem" }}>
+      <motion.button
+        whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+        onClick={() => { setFilterOrganic(!filterOrganic); setShowFilters(true); }}
+        style={{
+          padding: "0.4rem 0.85rem", borderRadius: "100px", fontSize: "0.82rem", fontWeight: 600,
+          border: filterOrganic ? "1.5px solid #16a34a" : "1px solid #e2e8f0",
+          background: filterOrganic ? "rgba(22, 163, 74, 0.1)" : "white",
+          color: filterOrganic ? "#16a34a" : "var(--text-mid)",
+          cursor: "pointer", display: "flex", alignItems: "center", gap: "0.35rem",
+          transition: "all 0.2s"
+        }}>
+        <Leaf size={13} /> Organic
+      </motion.button>
+
+      <motion.button
+        whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+        onClick={() => { setFilterPesticideFree(!filterPesticideFree); setShowFilters(true); }}
+        style={{
+          padding: "0.4rem 0.85rem", borderRadius: "100px", fontSize: "0.82rem", fontWeight: 600,
+          border: filterPesticideFree ? "1.5px solid #059669" : "1px solid #e2e8f0",
+          background: filterPesticideFree ? "rgba(5, 150, 105, 0.1)" : "white",
+          color: filterPesticideFree ? "#059669" : "var(--text-mid)",
+          cursor: "pointer", display: "flex", alignItems: "center", gap: "0.35rem",
+          transition: "all 0.2s"
+        }}>
+        <Shield size={13} /> Pesticide Free
+      </motion.button>
+
+      <motion.button
+        whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+        onClick={() => {
+          if (!customerLat) detectCustomerLocation();
+          setFilterMaxDistance(filterMaxDistance ? "" : "10");
+          setShowFilters(true);
+        }}
+        style={{
+          padding: "0.4rem 0.85rem", borderRadius: "100px", fontSize: "0.82rem", fontWeight: 600,
+          border: filterMaxDistance ? "1.5px solid #2563eb" : "1px solid #e2e8f0",
+          background: filterMaxDistance ? "rgba(37, 99, 235, 0.1)" : "white",
+          color: filterMaxDistance ? "#2563eb" : "var(--text-mid)",
+          cursor: "pointer", display: "flex", alignItems: "center", gap: "0.35rem",
+          transition: "all 0.2s"
+        }}>
+        <MapPin size={13} /> {filterMaxDistance ? `Within ${filterMaxDistance} km` : "Near Me"}
+      </motion.button>
+
+      <motion.button
+        whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+        onClick={() => {
+          if (sortBy === "price_asc") setSortBy("price_desc");
+          else setSortBy("price_asc");
+        }}
+        style={{
+          padding: "0.4rem 0.85rem", borderRadius: "100px", fontSize: "0.82rem", fontWeight: 600,
+          border: (sortBy === "price_asc" || sortBy === "price_desc") ? "1.5px solid #d97706" : "1px solid #e2e8f0",
+          background: (sortBy === "price_asc" || sortBy === "price_desc") ? "rgba(217, 119, 6, 0.1)" : "white",
+          color: (sortBy === "price_asc" || sortBy === "price_desc") ? "#d97706" : "var(--text-mid)",
+          cursor: "pointer", display: "flex", alignItems: "center", gap: "0.35rem",
+          transition: "all 0.2s"
+        }}>
+        <ArrowUpDown size={13} /> {sortBy === "price_desc" ? "Price: High → Low" : sortBy === "price_asc" ? "Price: Low → High" : "Sort by Price"}
+      </motion.button>
+
+      <motion.button
+        whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+        onClick={() => setSortBy(sortBy === "trust_score" ? "newest" : "trust_score")}
+        style={{
+          padding: "0.4rem 0.85rem", borderRadius: "100px", fontSize: "0.82rem", fontWeight: 600,
+          border: sortBy === "trust_score" ? "1.5px solid #7c3aed" : "1px solid #e2e8f0",
+          background: sortBy === "trust_score" ? "rgba(124, 58, 237, 0.1)" : "white",
+          color: sortBy === "trust_score" ? "#7c3aed" : "var(--text-mid)",
+          cursor: "pointer", display: "flex", alignItems: "center", gap: "0.35rem",
+          transition: "all 0.2s"
+        }}>
+        <Shield size={13} /> Trust Score
+      </motion.button>
+    </div>
+  );
+
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="page-wrapper" style={{ maxWidth:"100%", padding:"1.5rem" }}>
-      {/* Premium Hero Banner */}
-      <motion.div 
-        initial={{ y: -30, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.6, ease: "easeOut" }}
+      {/* ─── MAIN TABS NAVIGATION ─── */}
+      <div style={{ display: "flex", gap: "1rem", marginBottom: "1.5rem", borderBottom: "1px solid #e2e8f0", paddingBottom: "0.5rem" }}>
+        <button 
+          onClick={() => setMainTab("shop")}
+          style={{
+            background: "none", border: "none", fontSize: "1.1rem", fontWeight: 700,
+            color: mainTab === "shop" ? "var(--green-mid)" : "var(--text-mid)", cursor: "pointer",
+            borderBottom: mainTab === "shop" ? "3px solid var(--green-mid)" : "3px solid transparent",
+            padding: "0.5rem 1rem", display: "flex", alignItems: "center", gap: "0.5rem"
+          }}>
+          <ShoppingBag size={18} /> Marketplace
+        </button>
+        <button 
+          onClick={() => setMainTab("orders")}
+          style={{
+            background: "none", border: "none", fontSize: "1.1rem", fontWeight: 700,
+            color: mainTab === "orders" ? "var(--green-mid)" : "var(--text-mid)", cursor: "pointer",
+            borderBottom: mainTab === "orders" ? "3px solid var(--green-mid)" : "3px solid transparent",
+            padding: "0.5rem 1rem", display: "flex", alignItems: "center", gap: "0.5rem"
+          }}>
+          <Package size={18} /> My Orders
+        </button>
+        <button 
+          onClick={() => setMainTab("groups")}
+          style={{
+            background: "none", border: "none", fontSize: "1.1rem", fontWeight: 700,
+            color: mainTab === "groups" ? "var(--green-mid)" : "var(--text-mid)", cursor: "pointer",
+            borderBottom: mainTab === "groups" ? "3px solid var(--green-mid)" : "3px solid transparent",
+            padding: "0.5rem 1rem", display: "flex", alignItems: "center", gap: "0.5rem"
+          }}>
+          <Users size={18} /> Bulk Buying Groups
+        </button>
+      </div>
+
+      {mainTab === "orders" ? (
+        <CustomerOrders orders={myOrders} fetchOrders={fetchMyOrders} />
+      ) : mainTab === "groups" ? (
+        <CustomerGroups crops={crops} />
+      ) : (
+        <>
+          {/* Premium Hero Banner */}
+          <motion.div 
+            initial={{ y: -30, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            transition={{ duration: 0.6, ease: "easeOut" }}
         className="marketplace-hero-banner" style={{
-        backgroundImage: "linear-gradient(135deg, rgba(22, 163, 74, 0.85), rgba(5, 150, 105, 0.95)), url('http://localhost:5000/uploads/hero.png')",
+        backgroundImage: "linear-gradient(135deg, rgba(22, 163, 74, 0.85), rgba(5, 150, 105, 0.95)), url(`${BASE_URL}/uploads/hero.png')",
         backgroundSize: "cover",
         backgroundPosition: "center",
         borderRadius: "var(--radius-lg)",
@@ -369,8 +802,35 @@ export default function Marketplace() {
           animate={{ x: 0, opacity: 1 }}
           transition={{ delay: 0.4 }}
           style={{ color: "rgba(255,255,255,0.9)", fontSize: "1.1rem", maxWidth: "600px", margin: 0, lineHeight: 1.6 }}>
-          Explore high-quality organic crops directly sourced from local farmers. Switch to Map view to pinpoint farms near you!
+          Explore high-quality organic crops directly sourced from local farmers. Search by budget, distance, or trust score!
         </motion.p>
+
+        {/* Location Detector in Hero */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.5 }}
+          style={{ marginTop: "1.25rem", display: "flex", alignItems: "center", gap: "0.75rem" }}>
+          <button
+            onClick={detectCustomerLocation}
+            disabled={locationLoading}
+            style={{
+              display: "flex", alignItems: "center", gap: "0.5rem",
+              padding: "0.6rem 1.2rem", borderRadius: "100px",
+              background: "rgba(255,255,255,0.2)", backdropFilter: "blur(8px)",
+              border: "1px solid rgba(255,255,255,0.4)",
+              color: "white", fontWeight: 700, fontSize: "0.88rem",
+              cursor: "pointer", transition: "all 0.2s"
+            }}>
+            <LocateFixed size={16} className={locationLoading ? "spin-anim" : ""} />
+            {locationLoading ? "Detecting..." : customerLat ? `📍 ${locationName}` : "📍 Detect My Location"}
+          </button>
+          {customerLat && (
+            <span style={{ color: "rgba(255,255,255,0.8)", fontSize: "0.82rem" }}>
+              ✅ Location set — distance filters enabled
+            </span>
+          )}
+        </motion.div>
       </motion.div>
 
       <div className="flex-between mb-3">
@@ -414,11 +874,16 @@ export default function Marketplace() {
                   <div key={o._id} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"1rem", background:"#f8fafc", border:"1px solid #e2e8f0", borderRadius:"var(--radius-md)" }}>
                     <div>
                       <span style={{ color:"var(--text-dark)", fontWeight:700, fontSize:"1rem", display:"block" }}>{o.crop?.name || "Order"}</span>
-                      <span style={{ color:"var(--text-muted)", fontSize:"0.85rem" }}>{o.quantity} {o.crop?.unit||"kg"} • {o.date}</span>
+                      <span style={{ color:"var(--text-muted)", fontSize:"0.85rem" }}>{o.quantity} {o.crop?.unit||"kg"} • {new Date(o.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
                     </div>
                     <div style={{ display:"flex", gap:"1rem", alignItems:"center" }}>
                       <span style={{ color:"var(--green-mid)", fontWeight:800, fontSize:"1.1rem" }}>₹{(o.totalAmount||0).toLocaleString()}</span>
                       <span className={`badge ${o.status==="delivered"?"badge-green":o.status==="cancelled"?"badge-red":"badge-yellow"}`}>{o.status?.replace("_"," ")}</span>
+                      {(o.status === "in_transit" || o.status === "picked_up") && (
+                        <button className="btn-secondary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.8rem", display: "flex", gap: "0.3rem" }} onClick={() => setTrackingOrder(o)}>
+                          <Navigation size={14} /> Track
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -428,22 +893,23 @@ export default function Marketplace() {
         )}
       </AnimatePresence>
 
-      {/* Search + Filter Horizontal Bar (Premium Style) */}
+      {/* ═══════════════════════════════════════════════ */}
+      {/* SEARCH + FILTER SECTION (Enhanced)             */}
+      {/* ═══════════════════════════════════════════════ */}
       <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem", marginBottom: "2rem" }}>
         
-        {/* Search & AI Bar */}
-        <div style={{ marginBottom: "2rem", display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "center" }}>
-          <div style={{ flex: 1, minWidth: 300, position: "relative" }}>
+        {/* Search Bar + Filter Toggle */}
+        <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "center" }}>
+          <div style={{ flex: 1, minWidth: 300, position: "relative" }} ref={searchRef}>
             <AutoSuggestInput 
               value={search} 
-              onChange={setSearch} 
-              onSpeak={() => startListening((val) => {
-                if (typeof val === "function") setSearch(f=>val(f));
-                else setSearch(val);
-              }, { replace: true, fieldId: "search" })}
+              onChange={handleSearchChange}
+              onSpeak={() => startListening((transcript) => {
+                setSearch(transcript);
+              }, { fieldId: "search", append: false })}
               listening={listening && activeField === "search"}
               interim={interim}
-              placeholder="🔍 Search fresh crops, vegetables, grains..." 
+              placeholder="🔍 Search crops, vegetables, grains... (case insensitive)" 
               fieldType="default"
               style={{
                 width: "100%", padding: "1.2rem 1.2rem 1.2rem 3rem", fontSize: "1.1rem",
@@ -451,8 +917,232 @@ export default function Marketplace() {
                 boxShadow: "0 4px 20px rgba(0,0,0,0.05)", outline: "none", transition: "all 0.3s"
               }}
             />
+
+            {/* Search Suggestions Dropdown */}
+            <AnimatePresence>
+              {showSuggestions && suggestions.length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: -5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -5 }}
+                  style={{
+                    position: "absolute", top: "100%", left: 0, right: 0, zIndex: 50,
+                    background: "white", border: "1px solid #e2e8f0",
+                    borderRadius: "16px", marginTop: "0.5rem",
+                    boxShadow: "0 10px 40px rgba(0,0,0,0.12)",
+                    overflow: "hidden", maxHeight: "320px", overflowY: "auto"
+                  }}>
+                  <div style={{ padding: "0.5rem" }}>
+                    {suggestions.map((sug, i) => (
+                      <motion.div
+                        key={i}
+                        whileHover={{ background: "#f0fdf4" }}
+                        onClick={() => applySuggestion(sug)}
+                        style={{
+                          padding: "0.7rem 1rem",
+                          cursor: "pointer",
+                          borderRadius: "10px",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "0.6rem",
+                          transition: "all 0.15s"
+                        }}>
+                        <span style={{ fontSize: "1.1rem" }}>
+                          {sug.type === "organic" ? "🌿" : sug.type === "pesticide_free" ? "🛡️" : sug.type === "budget" ? "💰" : "🔍"}
+                        </span>
+                        <div>
+                          <div style={{ fontWeight: 600, color: "var(--text-dark)", fontSize: "0.92rem" }}>{sug.text}</div>
+                          {sug.type !== "name" && (
+                            <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                              {sug.type === "organic" ? "Certified organic products" : sug.type === "pesticide_free" ? "Chemical-free products" : sug.type === "budget" ? "Budget-friendly option" : ""}
+                            </div>
+                          )}
+                        </div>
+                      </motion.div>
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
+
+          {/* Filter Toggle Button */}
+          <motion.button
+            whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
+            onClick={() => setShowFilters(!showFilters)}
+            style={{
+              display: "flex", alignItems: "center", gap: "0.5rem",
+              padding: "0.9rem 1.4rem", borderRadius: "100px",
+              background: showFilters || activeFilterCount > 0 ? "var(--green-mid)" : "white",
+              color: showFilters || activeFilterCount > 0 ? "white" : "var(--text-dark)",
+              border: showFilters || activeFilterCount > 0 ? "none" : "1px solid #e2e8f0",
+              fontWeight: 700, fontSize: "0.95rem", cursor: "pointer",
+              boxShadow: showFilters || activeFilterCount > 0 ? "0 8px 20px rgba(22, 163, 74, 0.3)" : "0 2px 10px rgba(0,0,0,0.04)",
+              transition: "all 0.25s", position: "relative"
+            }}>
+            <SlidersHorizontal size={18} />
+            Filters
+            {activeFilterCount > 0 && (
+              <span style={{
+                background: showFilters ? "white" : "var(--green-mid)",
+                color: showFilters ? "var(--green-mid)" : "white",
+                width: 22, height: 22, borderRadius: "50%",
+                display: "flex", alignItems: "center", justifyContent: "center",
+                fontSize: "0.75rem", fontWeight: 800
+              }}>
+                {activeFilterCount}
+              </span>
+            )}
+            {showFilters ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </motion.button>
         </div>
+
+        {/* Quick Filter Chips */}
+        <QuickFilterChips />
+
+        {/* ─── Advanced Filters Panel ─── */}
+        <AnimatePresence>
+          {showFilters && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.3, ease: "easeInOut" }}
+              style={{ overflow: "hidden" }}>
+              <div style={{
+                background: "white",
+                border: "1px solid #e2e8f0",
+                borderRadius: "20px",
+                padding: "1.75rem",
+                boxShadow: "0 10px 40px rgba(0,0,0,0.06)",
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.25rem" }}>
+                  <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "var(--text-dark)", margin: 0, display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <SlidersHorizontal size={18} /> Advanced Filters
+                  </h3>
+                  <button onClick={resetFilters} style={{
+                    padding: "0.4rem 1rem", borderRadius: "100px",
+                    background: "#fef2f2", color: "#dc2626", border: "1px solid #fecaca",
+                    fontSize: "0.82rem", fontWeight: 600, cursor: "pointer",
+                    display: "flex", alignItems: "center", gap: "0.35rem"
+                  }}>
+                    <X size={14} /> Reset All
+                  </button>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1.25rem" }}>
+                  
+                  {/* Quality Filters */}
+                  <div>
+                    <label style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--text-mid)", display: "block", marginBottom: "0.6rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                      🌿 Quality
+                    </label>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                      <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", cursor: "pointer", fontSize: "0.92rem", color: "var(--text-dark)" }}>
+                        <input type="checkbox" checked={filterOrganic} onChange={(e) => setFilterOrganic(e.target.checked)} 
+                          style={{ width: 18, height: 18, accentColor: "#16a34a" }} />
+                        <Leaf size={15} color="#16a34a" /> Organic Certified
+                      </label>
+                      <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", cursor: "pointer", fontSize: "0.92rem", color: "var(--text-dark)" }}>
+                        <input type="checkbox" checked={filterPesticideFree} onChange={(e) => setFilterPesticideFree(e.target.checked)} 
+                          style={{ width: 18, height: 18, accentColor: "#059669" }} />
+                        <Shield size={15} color="#059669" /> Pesticide Free
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Budget / Price Range */}
+                  <div>
+                    <label style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--text-mid)", display: "block", marginBottom: "0.6rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                      💰 Budget Range (₹)
+                    </label>
+                    <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                      <input
+                        type="number"
+                        placeholder="Min"
+                        value={filterMinPrice}
+                        onChange={(e) => setFilterMinPrice(e.target.value)}
+                        style={{
+                          flex: 1, padding: "0.6rem 0.8rem", borderRadius: "10px",
+                          border: "1px solid #e2e8f0", fontSize: "0.9rem",
+                          outline: "none", background: "#f8fafc"
+                        }}
+                      />
+                      <span style={{ color: "var(--text-muted)", fontWeight: 600 }}>—</span>
+                      <input
+                        type="number"
+                        placeholder="Max"
+                        value={filterMaxPrice}
+                        onChange={(e) => setFilterMaxPrice(e.target.value)}
+                        style={{
+                          flex: 1, padding: "0.6rem 0.8rem", borderRadius: "10px",
+                          border: "1px solid #e2e8f0", fontSize: "0.9rem",
+                          outline: "none", background: "#f8fafc"
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Distance Filter */}
+                  <div>
+                    <label style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--text-mid)", display: "block", marginBottom: "0.6rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                      📍 Max Distance
+                    </label>
+                    <select
+                      value={filterMaxDistance}
+                      onChange={(e) => {
+                        setFilterMaxDistance(e.target.value);
+                        if (e.target.value && !customerLat) detectCustomerLocation();
+                      }}
+                      style={{
+                        width: "100%", padding: "0.6rem 0.8rem", borderRadius: "10px",
+                        border: "1px solid #e2e8f0", fontSize: "0.9rem",
+                        outline: "none", background: "#f8fafc", cursor: "pointer"
+                      }}>
+                      {DISTANCE_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                    {filterMaxDistance && !customerLat && (
+                      <p style={{ fontSize: "0.75rem", color: "#d97706", marginTop: "0.4rem", display: "flex", alignItems: "center", gap: "0.25rem" }}>
+                        ⚠️ Enable location to use distance filter
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Sort By */}
+                  <div>
+                    <label style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--text-mid)", display: "block", marginBottom: "0.6rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                      📊 Sort By
+                    </label>
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value)}
+                      style={{
+                        width: "100%", padding: "0.6rem 0.8rem", borderRadius: "10px",
+                        border: "1px solid #e2e8f0", fontSize: "0.9rem",
+                        outline: "none", background: "#f8fafc", cursor: "pointer"
+                      }}>
+                      {SORT_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Active filters summary */}
+                {activeFilterCount > 0 && (
+                  <div style={{ marginTop: "1rem", padding: "0.75rem 1rem", background: "#f0fdf4", borderRadius: "12px", border: "1px solid #bbf7d0", display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <Sparkles size={14} color="#16a34a" />
+                    <span style={{ fontSize: "0.82rem", fontWeight: 600, color: "#16a34a" }}>
+                      {activeFilterCount} filter{activeFilterCount > 1 ? "s" : ""} active — Showing {filtered.length} result{filtered.length !== 1 ? "s" : ""}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         
         {/* Horizontal Category Pill Scroll */}
         <div style={{ display:"flex", gap:"0.75rem", overflowX:"auto", paddingBottom:"0.5rem", flexShrink:0, maxWidth:"100%" }} className="no-scrollbar">
@@ -475,6 +1165,32 @@ export default function Marketplace() {
         </div>
       </div>
 
+      {/* Dynamic Nutritional Tips Widget */}
+      {category !== "all" && (
+        <motion.div 
+          initial={{ opacity: 0, y: -10 }} 
+          animate={{ opacity: 1, y: 0 }} 
+          className="glass-card mb-3" 
+          style={{ 
+            background: "linear-gradient(135deg, rgba(22, 163, 74, 0.05), rgba(59, 130, 246, 0.05))", 
+            border: "1px solid rgba(22, 163, 74, 0.2)",
+            padding: "1rem 1.5rem"
+          }}>
+          <h4 style={{ color: "var(--green-deep)", marginBottom: "0.5rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            🥗 Nutritional Tip for {category.charAt(0).toUpperCase() + category.slice(1)}s
+          </h4>
+          <p style={{ color: "var(--text-muted)", fontSize: "0.9rem", margin: 0, fontStyle: "italic" }}>
+            {category === "vegetable" && "Rich in essential vitamins, minerals, and dietary fiber! Eating dark leafy greens boosts your immune system."}
+            {category === "fruit" && "Packed with natural antioxidants! Eating seasonal fruits helps maintain healthy skin and hydration."}
+            {category === "grain" && "Excellent source of complex carbohydrates and energy! Whole grains reduce the risk of heart disease."}
+            {category === "pulse" && "High in plant-based protein! Pulses are great for muscle building and stabilizing blood sugar levels."}
+            {category === "spice" && "Boosts metabolism and reduces inflammation! Turmeric and ginger have powerful medicinal properties."}
+            {category === "dairy" && "Rich in calcium and probiotics! Excellent for bone strength and maintaining a healthy gut microbiome."}
+            {category === "other" && "Explore diverse agricultural products straight from local farms for a balanced lifestyle."}
+          </p>
+        </motion.div>
+      )}
+
       {/* Seasonal Specials Section */}
       {filtered.some(c => c.season === "rabi" || c.season === "kharif") && search === "" && category === "all" && viewTab === "list" && (
         <div className="mb-3">
@@ -484,7 +1200,7 @@ export default function Marketplace() {
             {filtered.filter(c => c.season === "rabi" || c.season === "kharif").slice(0, 5).map(c => (
               <div key={c._id} className="crop-card" onClick={() => openCrop(c)} style={{ minWidth: 260, cursor: "pointer", flexShrink: 0, border: "1px solid var(--green-pale)" }}>
                 <div className="crop-img-wrap" style={{ height: 140 }}>
-                  {c.image ? <img src={`http://localhost:5000${c.image}`} alt={c.name} /> : <div className="crop-img-fallback">🌿</div>}
+                  {c.image ? <img src={`${BASE_URL}${c.image}`} alt={c.name} /> : <div className="crop-img-fallback">🌿</div>}
                   {c.isPrebooking && <span className="organic-badge" style={{ background: "var(--yellow-wheat)", color: "black", border: "none" }}>⏳ Pre-Book</span>}
                   {c.isOrganic && <span className="organic-badge">🌿 Organic</span>}
                 </div>
@@ -492,6 +1208,10 @@ export default function Marketplace() {
                   <div className="flex-between">
                     <h3 className="crop-title" style={{ fontSize: "1.1rem" }}>{c.name}</h3>
                     <span className="crop-price">₹{c.price}/{c.unit||"kg"}</span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginTop: "0.4rem" }}>
+                    <TrustBadge trust={getCropTrust(c)} />
+                    <DistanceBadge distance={getCropDistance(c)} />
                   </div>
                 </div>
               </div>
@@ -513,59 +1233,54 @@ export default function Marketplace() {
               </div>
             ) : (
               <div style={{ display:"flex", flexDirection:"column", gap:"0.75rem", padding:"1rem" }}>
-                {filtered.map(c => (
-                  <motion.div whileHover={{ scale: 1.02 }} key={c._id} onClick={() => setSelected(c)} style={{
-                    display:"flex", gap:"0.75rem", alignItems:"center", padding:"0.85rem",
-                    background: selected?._id === c._id ? "var(--green-pale)" : "white",
-                    border: selected?._id === c._id ? "1.5px solid var(--green-light)" : "1px solid #e2e8f0",
-                    borderRadius:"var(--radius-md)", cursor:"pointer", transition:"all 0.2s"
-                  }}>
-                    <div style={{ width:56, height:56, borderRadius:8, background:"#f1f5f9", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.5rem", flexShrink:0, overflow:"hidden" }}>
-                      {c.image ? <img src={`http://localhost:5000${c.image}`} alt={c.name} style={{ width:"100%", height:"100%", objectFit:"cover" }} /> : "🌿"}
-                    </div>
-                    <div style={{ flex:1, minWidth:0 }}>
-                      <div style={{ display:"flex", alignItems:"center", gap:"0.4rem" }}>
-                        <h4 style={{ color:"var(--text-dark)", fontSize:"0.95rem", fontWeight:700 }}>{c.name}</h4>
-                        {c.isOrganic && <span className="organic-tag" style={{ fontSize:"0.6rem", padding:"2px 6px" }}>🌿 Organic</span>}
+                {filtered.map(c => {
+                  const trust = getCropTrust(c);
+                  const dist = getCropDistance(c);
+                  return (
+                    <motion.div whileHover={{ scale: 1.02 }} key={c._id} onClick={() => setSelected(c)} style={{
+                      display:"flex", gap:"0.75rem", alignItems:"center", padding:"0.85rem",
+                      background: selected?._id === c._id ? "var(--green-pale)" : "white",
+                      border: selected?._id === c._id ? "1.5px solid var(--green-light)" : "1px solid #e2e8f0",
+                      borderRadius:"var(--radius-md)", cursor:"pointer", transition:"all 0.2s"
+                    }}>
+                      <div style={{ width:56, height:56, borderRadius:8, background:"#f1f5f9", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"1.5rem", flexShrink:0, overflow:"hidden" }}>
+                        {c.image ? <img src={`${BASE_URL}${c.image}`} alt={c.name} style={{ width:"100%", height:"100%", objectFit:"cover" }} /> : "🌿"}
                       </div>
-                      <div style={{ color:"var(--green-mid)", fontWeight:700, fontSize:"1rem" }}>₹{c.price}/{c.unit||"kg"}</div>
-                      <div style={{ color:"var(--text-muted)", fontSize:"0.75rem" }}>{c.quantity} {c.unit||"kg"} left</div>
-                    </div>
-                    <button className="btn-primary" style={{ width:"auto", padding:"0.5rem 0.85rem", fontSize:"0.8rem", flexShrink:0, borderRadius:"100px" }} onClick={(e) => { e.stopPropagation(); openCrop(c); }}>{t("buy")}</button>
-                  </motion.div>
-                ))}
+                      <div style={{ flex:1, minWidth:0 }}>
+                        <div style={{ display:"flex", alignItems:"center", gap:"0.4rem", flexWrap: "wrap" }}>
+                          <h4 style={{ color:"var(--text-dark)", fontSize:"0.95rem", fontWeight:700 }}>{c.name}</h4>
+                          {c.isOrganic && <span className="organic-tag" style={{ fontSize:"0.6rem", padding:"2px 6px" }}>🌿 Organic</span>}
+                          {c.isPesticideFree && !c.isOrganic && <span className="organic-tag" style={{ fontSize:"0.6rem", padding:"2px 6px", background: "#ecfdf5", color: "#059669" }}>🛡️ PF</span>}
+                        </div>
+                        <div style={{ color:"var(--green-mid)", fontWeight:700, fontSize:"1rem" }}>₹{c.price}/{c.unit||"kg"}</div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginTop: "0.25rem" }}>
+                          <span style={{ color:"var(--text-muted)", fontSize:"0.75rem" }}>{c.quantity} {c.unit||"kg"} left</span>
+                          {trust && <TrustBadge trust={trust} size="sm" />}
+                          {dist !== null && <DistanceBadge distance={dist} />}
+                        </div>
+                      </div>
+                      <button className="btn-primary" style={{ width:"auto", padding:"0.5rem 0.85rem", fontSize:"0.8rem", flexShrink:0, borderRadius:"100px" }} onClick={(e) => { e.stopPropagation(); openCrop(c); }}>{t("buy")}</button>
+                    </motion.div>
+                  );
+                })}
               </div>
             )}
           </div>
           <div className="marketplace-map-panel">
-            <div className="map-container" style={{ border:"4px solid white", boxShadow:"var(--shadow-soft)" }}>
-              <MapContainer center={[17.385, 78.4867]} zoom={6} style={{ height:"100%", width:"100%", borderRadius:"calc(var(--radius-lg) - 4px)" }}>
-                {/* High-Detail Hybrid Map (Satellite + Streets + Labels) */}
-                <TileLayer 
-                  url="https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}" 
-                  attribution="Map data &copy; Google" 
-                />
-                <MapInvalidator />
-                {selected && <FlyToMarker crop={selected} />}
-                {mapLocations.map(c => {
-                  const lat = c.latitude || c.farmer?.latitude;
-                  const lng = c.longitude || c.farmer?.longitude;
-                  return (
-                    <Marker key={c._id} position={[lat, lng]} icon={farmerIcon}>
-                      <Popup>
-                        <div style={{ minWidth:180, fontFamily:"Poppins,sans-serif" }}>
-                          <strong style={{ fontSize:"1rem" }}>{c.name}</strong><br/>
-                          <span style={{ color:"var(--green-mid)", fontWeight:800 }}>₹{c.price}/{c.unit||"kg"}</span><br/>
-                          <span style={{ color:"#666", fontSize:"0.8rem" }}>{c.quantity} {c.unit||"kg"} available</span><br/>
-                          {c.isOrganic && <span style={{ background:"#dcfce7", color:"#16a34a", padding:"2px 8px", borderRadius:10, fontSize:"0.7rem", fontWeight:700, display:"inline-block", marginTop:4 }}>🌿 Organic</span>}
-                          <br/>
-                          <button onClick={() => openCrop(c)} style={{ marginTop:12, background:"var(--green-mid)", color:"white", border:"none", padding:"8px 12px", borderRadius:100, cursor:"pointer", width:"100%", fontWeight:700 }}>View & Order</button>
-                        </div>
-                      </Popup>
-                    </Marker>
-                  );
-                })}
-              </MapContainer>
+            <div className="map-container" style={{ border: "3px solid rgba(22,163,74,0.25)", boxShadow: "0 8px 40px rgba(22,163,74,0.12)", borderRadius: "var(--radius-lg)" }}>
+              <MarketplaceMap
+                crops={mapLocations}
+                selected={selected}
+                onCropClick={openCrop}
+                trustScores={trustScores}
+                customerLat={customerLat}
+                customerLng={customerLng}
+                onCustomerLocationChange={({ lat, lng, address }) => {
+                  setCustomerLat(lat);
+                  setCustomerLng(lng);
+                  if (address) setLocationName(address);
+                }}
+              />
             </div>
           </div>
         </motion.div>
@@ -578,6 +1293,15 @@ export default function Marketplace() {
             <div style={{ fontSize:"4rem", marginBottom:"1rem" }}>🌱</div>
             <h3 style={{ color:"var(--text-dark)", fontSize:"1.5rem" }}>{t("noData")}</h3>
             <p style={{ color:"var(--text-muted)", marginTop:"0.5rem" }}>Try adjusting your search or filters.</p>
+            {activeFilterCount > 0 && (
+              <button onClick={resetFilters} style={{
+                marginTop: "1rem", padding: "0.6rem 1.5rem", borderRadius: "100px",
+                background: "var(--green-mid)", color: "white", border: "none",
+                fontWeight: 700, cursor: "pointer", fontSize: "0.9rem"
+              }}>
+                Reset Filters
+              </button>
+            )}
           </motion.div>
         ) : (
           <motion.div 
@@ -585,31 +1309,77 @@ export default function Marketplace() {
             initial="hidden"
             animate="visible"
             className="grid-auto">
-            {filtered.map(c => (
-              <motion.div variants={itemVariants} className="crop-card" key={c._id} onClick={() => openCrop(c)}>
-                {c.image
-                  ? <img src={`http://localhost:5000${c.image}`} alt={c.name} />
-                  : <div style={{ height:180, background:"#f1f5f9", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"4rem" }}>
-                      {c.category==="fruit"?"🍎":c.category==="grain"?"🌾":c.category==="vegetable"?"🥦":c.category==="spice"?"🌶️":"🌿"}
+            {filtered.map(c => {
+              const trust = getCropTrust(c);
+              const dist = getCropDistance(c);
+              return (
+                <motion.div
+                  variants={itemVariants}
+                  className="crop-card"
+                  key={c._id}
+                  onClick={() => openCrop(c)}
+                  onMouseEnter={() => focusCrop(c)}
+                  onMouseLeave={() => blurCrop()}
+                  style={{ outline: audioActive ? "1px solid transparent" : undefined, transition: "outline 0.3s" }}
+                >
+                  {c.image
+                    ? <img src={`${BASE_URL}${c.image}`} alt={c.name} />
+                    : <div style={{ height:180, background:"#f1f5f9", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"4rem" }}>
+                        {c.category==="fruit"?"🍎":c.category==="grain"?"🌾":c.category==="vegetable"?"🥦":c.category==="spice"?"🌶️":"🌿"}
+                      </div>
+                  }
+                  <div className="crop-card-body">
+                    <div className="flex-between">
+                      <h3 style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                        {c.name}
+                        <button className="tts-btn" onClick={(e) => { e.stopPropagation(); playTTS(`${c.name}. ${c.quantity} ${c.unit||"kg"} available at ${c.price} rupees per ${c.unit||"kg"}`, lang); }}><Volume2 size={16}/></button>
+                      </h3>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
+                        {c.isOrganic && <span className="organic-tag">🌿</span>}
+                        {c.isPesticideFree && !c.isOrganic && <span className="organic-tag" style={{ background: "#ecfdf5", color: "#059669", borderColor: "#a7f3d0" }}>🛡️</span>}
+                      </div>
                     </div>
-                }
-                <div className="crop-card-body">
-                  <div className="flex-between">
-                    <h3>{c.name}</h3>
-                    {c.isOrganic && <span className="organic-tag">🌿</span>}
+                    <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"0.5rem" }}>
+                      <div>
+                        {festivalConfig ? (
+                          <>
+                            <div style={{ color:"var(--text-muted)", fontSize:"0.8rem", textDecoration:"line-through" }}>₹{c.price}/{c.unit}</div>
+                            <div style={{ fontSize:"1.2rem", fontWeight:700, color:"var(--green-pale)", display: "flex", alignItems: "center", gap: "0.3rem" }}>
+                              ₹{Math.round(c.price * (1 - festivalConfig.discountPercentage / 100))}/{c.unit}
+                              <span style={{ fontSize: "0.7rem", background: "var(--red-error)", color: "white", padding: "0.1rem 0.3rem", borderRadius: "4px" }}>-{festivalConfig.discountPercentage}%</span>
+                            </div>
+                          </>
+                        ) : (
+                          <div style={{ fontSize:"1.2rem", fontWeight:700, color:"var(--green-pale)" }}>₹{c.price}/{c.unit}</div>
+                        )}
+                      </div>
+                      {dist !== null && <DistanceBadge distance={dist} />}
+                    </div>
+                    <div className="flex-between">
+                      <div className="crop-qty" style={{ margin: 0 }}>{c.quantity} {c.unit||"kg"} left</div>
+                      <div style={{ fontSize: "0.75rem", color: "#ef4444", fontWeight: 700, display: "flex", alignItems: "center", gap: "0.2rem", animation: "pulse 2s infinite" }}>
+                        <span style={{ fontSize: "0.9rem" }}>🔥</span> {(c._id.charCodeAt(c._id.length-1) % 12) + 3} looking
+                      </div>
+                    </div>
+                    
+                    {/* Trust Score + Distance Row */}
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginTop: "0.5rem", flexWrap: "wrap" }}>
+                      {trust && <TrustBadge trust={trust} size="sm" />}
+                      {dist !== null && <DistanceBadge distance={dist} />}
+                    </div>
+
+                    {c.farmer && <p style={{ fontSize:"0.8rem", color:"var(--text-muted)", margin:"0.3rem 0 0.5rem", display:"flex", alignItems:"center", gap:"0.3rem" }}>👨‍🌾 {c.farmer.name} {c.farmer.farmName ? `• 🏡 ${c.farmer.farmName}` : ""}</p>}
+                    {c.location && <p style={{ fontSize:"0.8rem", color:"var(--text-muted)", margin:"0.3rem 0 0.5rem", display:"flex", alignItems:"center", gap:"0.3rem" }}><MapIcon size={14}/> {c.location.substring(0,35)}...</p>}
+                    
+                    <div style={{ marginTop:"auto" }}>
+                      <button className="btn-primary" style={{ fontSize:"0.9rem", padding:"0.75rem", borderRadius:"100px", width:"100%", background: c.isPrebooking ? "var(--yellow-wheat)" : "", color: c.isPrebooking ? "#000" : "" }}>
+                        <ShoppingBag size={18} /> {c.isPrebooking ? "Pre-book" : t("buy")}
+                      </button>
+                    </div>
                   </div>
-                  <div className="crop-price">₹{c.price}/{c.unit||"kg"}</div>
-                  <div className="crop-qty">{c.quantity} {c.unit||"kg"} left in stock</div>
-                  {c.location && <p style={{ fontSize:"0.8rem", color:"var(--text-muted)", margin:"0.3rem 0 1rem", display:"flex", alignItems:"center", gap:"0.3rem" }}><MapIcon size={14}/> {c.location.substring(0,35)}...</p>}
-                  
-                  <div style={{ marginTop:"auto" }}>
-                    <button className="btn-primary" style={{ fontSize:"0.9rem", padding:"0.75rem", borderRadius:"100px", width:"100%" }}>
-                      <ShoppingBag size={18} /> {t("buy")}
-                    </button>
-                  </div>
-                </div>
-              </motion.div>
-            ))}
+                </motion.div>
+              );
+            })}
           </motion.div>
         )
       )}
@@ -617,7 +1387,7 @@ export default function Marketplace() {
       {/* ── ORDER MODAL ── */}
       {showModal && selected && (
         <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.7)", backdropFilter:"blur(8px)", zIndex:1000, display:"flex", alignItems:"center", justifyContent:"center", padding:"1rem" }}
-          onClick={(e) => { if (e.target === e.currentTarget) { setShowModal(false); setMsg({ type:"", text:"" }); setShowBill(null); } }}>
+          onClick={(e) => { if (e.target === e.currentTarget) { setShowModal(false); setMsg({ type:"", text:"" }); setShowBill(null); setTrustScoreDetail(null); } }}>
           <div className="glass-card-dark" style={{ maxWidth:600, width:"100%", maxHeight:"90vh", overflowY:"auto" }}>
 
             {/* ── BILL VIEW ── */}
@@ -656,20 +1426,192 @@ export default function Marketplace() {
                 {/* Crop Header */}
                 <div style={{ display:"flex", gap:"1rem", marginBottom:"1.5rem", alignItems:"flex-start" }}>
                   {selected.image
-                    ? <img src={`http://localhost:5000${selected.image}`} alt={selected.name} style={{ width:100, height:100, objectFit:"cover", borderRadius:12, flexShrink:0 }} />
+                    ? <img src={`${BASE_URL}${selected.image}`} alt={selected.name} style={{ width:100, height:100, objectFit:"cover", borderRadius:12, flexShrink:0 }} />
                     : <div style={{ width:100, height:100, borderRadius:12, background:"linear-gradient(135deg,#1a4a2e,#2d7a4f)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"3rem", flexShrink:0 }}>🌿</div>
                   }
                   <div>
-                    <h2 style={{ color:"var(--cream)", fontSize:"1.4rem", fontWeight:700 }}>{selected.name}</h2>
-                    {selected.isPrebooking && <span className="organic-tag mb-1" style={{ background: "var(--yellow-wheat)", color: "#000", border: "none" }}>⏳ Pre-Booking</span>}
-                    {selected.isOrganic && <span className="organic-tag mb-1">🌿 Certified Organic</span>}
-                    <div style={{ color:"var(--yellow-wheat)", fontSize:"1.3rem", fontWeight:800, marginTop:"0.4rem" }}>₹{selected.price}/{selected.unit||"kg"}</div>
+                    <h2 style={{ color:"var(--cream)", fontSize:"1.4rem", fontWeight:700, display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                      {selected.name}
+                      <button className="tts-btn" onClick={(e) => { e.stopPropagation(); playTTS(`Crop: ${selected.name}. Price is ${selected.price} rupees per ${selected.unit||"kg"}. Quantity available: ${selected.quantity} ${selected.unit||"kg"}`, lang); }}><Volume2 size={20}/></button>
+                    </h2>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginTop: "0.3rem", flexWrap: "wrap" }}>
+                      {selected.isPrebooking && <span className="organic-tag mb-1" style={{ background: "var(--yellow-wheat)", color: "#000", border: "none" }}>⏳ Pre-Booking</span>}
+                      {selected.isOrganic && <span className="organic-tag mb-1">🌿 Certified Organic</span>}
+                      {selected.isPesticideFree && !selected.isOrganic && <span className="organic-tag mb-1" style={{ background: "#ecfdf5", color: "#059669" }}>🛡️ Pesticide Free</span>}
+                      {selected.qualityGrade && (
+                        <span className="organic-tag mb-1" style={{ background: "rgba(34, 197, 94, 0.1)", border: "1px solid var(--green-mid)", color: "var(--green-deep)" }}>
+                          ✨ Grade {selected.qualityGrade} (AI Verified)
+                        </span>
+                      )}
+                    </div>
+                    {festivalConfig ? (
+                      <>
+                        <div style={{ color:"var(--text-muted)", fontSize:"0.9rem", textDecoration:"line-through", marginTop:"0.4rem" }}>₹{selected.price}/{selected.unit||"kg"}</div>
+                        <div style={{ color:"var(--yellow-wheat)", fontSize:"1.3rem", fontWeight:800 }}>
+                          ₹{selectedPrice}/{selected.unit||"kg"}
+                          <span style={{ fontSize: "0.8rem", background: "var(--red-error)", color: "white", padding: "0.1rem 0.4rem", borderRadius: "4px", marginLeft: "0.5rem", verticalAlign: "middle" }}>-{festivalConfig.discountPercentage}% OFF</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ color:"var(--yellow-wheat)", fontSize:"1.3rem", fontWeight:800, marginTop:"0.4rem" }}>₹{selected.price}/{selected.unit||"kg"}</div>
+                    )}
                     <div style={{ color:"var(--green-pale)", fontSize:"0.82rem", marginTop:"0.25rem" }}>
                       📦 {selected.quantity} {selected.unit||"kg"} {selected.isPrebooking ? "available for pre-order" : "in stock"} • {selected.category}
                     </div>
-                    {selected.location && <div style={{ color:"var(--text-muted)", fontSize:"0.75rem", marginTop:"0.2rem" }}>📍 {selected.location.substring(0,50)}</div>}
+                    {selected.farmer && <div style={{ color:"var(--text-muted)", fontSize:"0.75rem", marginTop:"0.2rem" }}>👨‍🌾 {selected.farmer.name} {selected.farmer.farmName ? `• 🏡 ${selected.farmer.farmName}` : ""}</div>}
+                    {selected.farmLocation && selected.farmLocation !== selected.location && (
+                      <div style={{ color:"var(--text-muted)", fontSize:"0.75rem", marginTop:"0.2rem" }}>
+                        🌱 <strong style={{ color: "var(--cream)" }}>Farm:</strong> {selected.farmLocation.substring(0,50)}
+                      </div>
+                    )}
+                    {selected.location && (
+                      <div style={{ color:"var(--text-muted)", fontSize:"0.75rem", marginTop:"0.2rem" }}>
+                        📍 <strong style={{ color: "var(--cream)" }}>Product Location:</strong> {selected.location.substring(0,50)}
+                      </div>
+                    )}
+                    
+                    {/* Farmer Trust Score in Modal */}
+                    {(() => {
+                      const trust = getCropTrust(selected);
+                      const dist = getCropDistance(selected);
+                      return (trust || dist !== null) ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.5rem", flexWrap: "wrap" }}>
+                          {trust && (
+                            <div 
+                              onClick={(e) => { e.stopPropagation(); viewTrustScore(selected.farmer?._id || selected.farmer); }}
+                              style={{ cursor: "pointer" }}
+                              title="Click to see trust score breakdown">
+                              <TrustBadge trust={trust} size="md" />
+                            </div>
+                          )}
+                          {dist !== null && <DistanceBadge distance={dist} />}
+                        </div>
+                      ) : null;
+                    })()}
+                    
+                    {(selected.farmTourUrl || selected.farmTourVideo) && (
+                      <div style={{ marginTop: "1rem" }}>
+                        <button onClick={() => setShowFarmTour(selected.farmTourVideo || selected.farmTourUrl)} className="btn-secondary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.85rem", display: "inline-flex", gap: "0.4rem", alignItems: "center", border: "1px solid var(--green-mid)", color: "var(--green-mid)", background: "rgba(22, 163, 74, 0.05)", textDecoration: "none" }}>
+                          🎥 Take Virtual Farm Tour
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
+
+                {/* Price Trends */}
+                {priceTrends && (
+                  <div style={{ marginBottom: "1.5rem", padding: "1rem", background: priceTrends.status === "High Demand" ? "rgba(220, 38, 38, 0.05)" : "rgba(34, 197, 94, 0.05)", borderRadius: "12px", border: `1px solid ${priceTrends.status === "High Demand" ? "rgba(220, 38, 38, 0.2)" : "rgba(34, 197, 94, 0.2)"}` }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div>
+                        <h4 style={{ margin: 0, fontSize: "0.95rem", color: priceTrends.status === "High Demand" ? "#dc2626" : "var(--green-deep)", display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                          {priceTrends.status === "High Demand" ? "🔥 High Demand Surge" : "✅ Market Stable"}
+                        </h4>
+                        <p style={{ margin: "0.2rem 0 0 0", fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                          {priceTrends.status === "High Demand" ? `Prices expected to trend ${priceTrends.trend.toLowerCase()} due to high order volume.` : "Supply is currently meeting demand."}
+                        </p>
+                      </div>
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Fair Market Price</div>
+                        <div style={{ fontSize: "1.1rem", fontWeight: "bold", color: "var(--text-dark)", textDecoration: priceTrends.status === "High Demand" ? "line-through" : "none" }}>₹{priceTrends.currentAveragePrice}</div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ─── Trust Score Breakdown (if requested) ─── */}
+                <AnimatePresence>
+                  {trustScoreDetail && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: "auto" }}
+                      exit={{ opacity: 0, height: 0 }}
+                      style={{
+                        background: "rgba(255,255,255,0.06)",
+                        border: "1px solid rgba(255,255,255,0.1)",
+                        borderRadius: "16px",
+                        padding: "1.25rem",
+                        marginBottom: "1.25rem",
+                        overflow: "hidden"
+                      }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                        <h4 style={{ color: "#e2e8f0", fontSize: "0.95rem", fontWeight: 700, margin: 0, display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                          <Shield size={16} /> Trust Score Breakdown
+                        </h4>
+                        <button onClick={() => setTrustScoreDetail(null)} style={{
+                          background: "none", border: "none", color: "#94a3b8", cursor: "pointer", padding: "0.2rem"
+                        }}><X size={16} /></button>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1rem" }}>
+                        <div style={{
+                          width: 60, height: 60, borderRadius: "50%",
+                          background: `conic-gradient(${
+                            trustScoreDetail.score >= 90 ? "#7c3aed" :
+                            trustScoreDetail.score >= 75 ? "#d97706" :
+                            trustScoreDetail.score >= 60 ? "#6b7280" :
+                            trustScoreDetail.score >= 40 ? "#ea580c" : "#16a34a"
+                          } ${trustScoreDetail.score * 3.6}deg, rgba(255,255,255,0.1) 0)`,
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                          position: "relative"
+                        }}>
+                          <div style={{
+                            width: 48, height: 48, borderRadius: "50%",
+                            background: "#1a2332",
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                            fontWeight: 800, color: "white", fontSize: "1rem"
+                          }}>
+                            {trustScoreDetail.score}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={{ color: "white", fontWeight: 700, fontSize: "1.1rem" }}>
+                            {trustScoreDetail.emoji} {trustScoreDetail.grade}
+                          </div>
+                          <div style={{ color: "#94a3b8", fontSize: "0.82rem" }}>{trustScoreDetail.label}</div>
+                        </div>
+                      </div>
+
+                      {/* Parameter Bars */}
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                        {trustScoreDetail.breakdown && Object.entries(trustScoreDetail.breakdown).map(([key, val]) => {
+                          const labels = {
+                            verification: "✅ Verification",
+                            rating: "⭐ Average Rating",
+                            fulfillment: "📦 Order Fulfillment",
+                            experience: "🌱 Experience",
+                            organic: "🌿 Organic Ratio",
+                            salesVolume: "📊 Sales Volume",
+                            accountAge: "📅 Account Age"
+                          };
+                          const pct = (val.score / val.max) * 100;
+                          return (
+                            <div key={key}>
+                              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.2rem" }}>
+                                <span style={{ fontSize: "0.78rem", color: "#cbd5e1", fontWeight: 600 }}>{labels[key] || key}</span>
+                                <span style={{ fontSize: "0.78rem", color: "#94a3b8" }}>{val.score}/{val.max}</span>
+                              </div>
+                              <div style={{ height: 6, background: "rgba(255,255,255,0.08)", borderRadius: 100, overflow: "hidden" }}>
+                                <motion.div
+                                  initial={{ width: 0 }}
+                                  animate={{ width: `${pct}%` }}
+                                  transition={{ duration: 0.8, ease: "easeOut" }}
+                                  style={{
+                                    height: "100%",
+                                    borderRadius: 100,
+                                    background: pct >= 80 ? "linear-gradient(90deg, #16a34a, #22c55e)" :
+                                               pct >= 50 ? "linear-gradient(90deg, #d97706, #f59e0b)" :
+                                               "linear-gradient(90deg, #dc2626, #ef4444)"
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {selected.description && (
                   <p style={{ color:"var(--green-pale)", fontSize:"0.88rem", marginBottom:"1.25rem", lineHeight:1.6 }}>{selected.description}</p>
@@ -695,6 +1637,53 @@ export default function Marketplace() {
                         </div>
                       ))}
                     </div>
+
+                    {nutritionData.vitamins && nutritionData.vitamins.length > 0 && (
+                      <div style={{ marginTop: "1rem" }}>
+                        <h5 style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>Rich in Vitamins & Minerals:</h5>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+                          {nutritionData.vitamins.map((v, i) => (
+                            <span key={i} style={{ background: "rgba(183, 228, 199, 0.2)", color: "var(--green-deep)", padding: "0.2rem 0.6rem", borderRadius: "100px", fontSize: "0.75rem", fontWeight: 600 }}>{v}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {nutritionData.benefits && nutritionData.benefits.length > 0 && (
+                      <div style={{ marginTop: "1rem" }}>
+                        <h5 style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>Health Benefits:</h5>
+                        <ul style={{ paddingLeft: "1.2rem", margin: 0, color: "var(--text-mid)", fontSize: "0.82rem" }}>
+                          {nutritionData.benefits.map((b, i) => <li key={i} style={{ marginBottom: "0.2rem" }}>{b}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                {/* Market Basket Analysis */}
+                {basketLoading ? (
+                  <div style={{ textAlign:"center", padding:"1rem", color:"var(--green-pale)", fontSize:"0.85rem" }}>🤖 Analyzing shopping patterns...</div>
+                ) : basketSuggestions.length > 0 ? (
+                  <div style={{ marginBottom: "1.5rem", background: "rgba(255,255,255,0.05)", borderRadius: "12px", padding: "1rem", border: "1px solid rgba(255,255,255,0.1)" }}>
+                    <h4 style={{ fontSize: "1rem", color: "var(--cream)", marginBottom: "0.8rem", display: "flex", alignItems: "center", gap: "0.4rem", justifyContent: "space-between" }}>
+                      <span>🛒 Frequently Bought Together</span>
+                      <span style={{ fontSize: "0.65rem", padding: "0.15rem 0.5rem", borderRadius: "100px", background: basketDataDriven ? "rgba(34,197,94,0.2)" : "rgba(245,158,11,0.2)", color: basketDataDriven ? "#86efac" : "#fcd34d", fontWeight: 600 }}>
+                        {basketDataDriven ? "📊 Data-Driven" : "🔮 AI Suggested"}
+                      </span>
+                    </h4>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+                      {basketSuggestions.map((sug, i) => (
+                        <div key={i} style={{ 
+                          background: "var(--green-mid)", color: "white", padding: "0.4rem 0.8rem", 
+                          borderRadius: "100px", fontSize: "0.8rem", fontWeight: 600, display: "flex", alignItems: "center", gap: "0.3rem",
+                          cursor: "pointer", transition: "opacity 0.2s"
+                        }}
+                        title={`Also buy: ${sug.crop}`}
+                        >
+                          {sug.crop} <span style={{ background: "rgba(0,0,0,0.2)", padding: "0.1rem 0.3rem", borderRadius: "4px", fontSize: "0.7rem" }}>{sug.confidence}% Match</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ) : null}
 
@@ -715,7 +1704,7 @@ export default function Marketplace() {
                       <h4>🚚 {t("homeDelivery")}</h4>
                       <p>Delivered to your doorstep</p>
                       <div className="price" style={{ marginTop:"0.4rem" }}>
-                        {deliveryDistance > 0 ? `₹${deliveryCharges} (${Math.round(deliveryDistance)}km)` : `₹${DELIVERY_BASE}+`}
+                        {deliveryDistance > 0 ? `₹${deliveryCharges} (${Math.round(deliveryDistance)}km) • ETA: ${Math.round(deliveryDistance * 2 + 30)} mins` : `₹${DELIVERY_BASE}+`}
                       </div>
                     </div>
                   </div>
@@ -734,9 +1723,8 @@ export default function Marketplace() {
                         onChange={(e) => setOrderQty(Number(e.target.value))}
                         style={listening && activeField === "orderQty" && interim ? { color: "rgba(183,228,199,0.7)", fontStyle: "italic" } : {}}
                       />
-                      <button type="button" className={`mic-btn ${listening && activeField === "orderQty" ? "active" : ""}`} onClick={() => startListening((val) => {
-                        const str = typeof val === "function" ? val("") : val;
-                        const numStr = parseSpokenNumber(str);
+                      <button type="button" className={`mic-btn ${listening && activeField === "orderQty" ? "active" : ""}`} onClick={() => startListening((transcript) => {
+                        const numStr = parseSpokenNumber(transcript);
                         const num = parseInt(numStr);
                         if (!isNaN(num)) setOrderQty(num);
                       }, { replace: true, fieldId: "orderQty" })}>🎤</button>
@@ -755,22 +1743,37 @@ export default function Marketplace() {
                 {deliveryType !== "farm_pickup" && (
                   <div className="form-group">
                     <label className="field-label">Delivery Address</label>
-                    <div style={{ display: "flex", gap: "0.6rem" }}>
+                    <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
                       <div className="input-wrapper" style={{ flex: 1 }}>
                         <input
                           className="rs-input"
-                          placeholder="Your delivery address..."
+                          placeholder="Type or speak your delivery address..."
                           value={listening && activeField === "orderAddr" && interim ? `${orderAddr} ${interim}...` : orderAddr}
                           onChange={(e) => setOrderAddr(e.target.value)}
                           style={listening && activeField === "orderAddr" && interim ? { color: "rgba(183,228,199,0.7)", fontStyle: "italic" } : {}}
                         />
-                        <button type="button" className={`mic-btn ${listening && activeField === "orderAddr" ? "active" : ""}`} onClick={() => startListening((val) => {
-                          if (typeof val === "function") setOrderAddr(prev => val(prev));
-                          else setOrderAddr(val);
-                        }, { fieldId: "orderAddr" })}>🎤</button>
+                        <VoiceMicButton
+                          fieldId="orderAddr"
+                          onResult={(t) => setOrderAddr(prev => prev ? prev + " " + t : t)}
+                          startListening={startListening}
+                          listening={listening}
+                          activeField={activeField}
+                        />
                       </div>
-                      <button type="button" className="btn-icon" onClick={detectLocation} title="Auto-detect">📍</button>
+                      <LocationButton
+                        compact
+                        onLocation={({ address, lat, lng }) => {
+                          setOrderAddr(address);
+                          setOrderLat(lat);
+                          setOrderLng(lng);
+                        }}
+                      />
                     </div>
+                    {orderAddr && (
+                      <p style={{ fontSize: "0.75rem", color: "var(--green-mid)", marginTop: "0.3rem" }}>
+                        📍 {orderAddr}
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -805,15 +1808,38 @@ export default function Marketplace() {
                 </div>
 
                 <div style={{ display:"flex", gap:"0.75rem" }}>
-                  <button className="btn-secondary" onClick={() => { setShowModal(false); setMsg({ type:"", text:"" }); }}>Cancel</button>
-                  <button className="btn-primary" onClick={placeOrder} disabled={ordering || selected.quantity < orderQty} style={{ flex:1 }}>
-                    {ordering ? t("loading") : `✅ Confirm — ₹${totalAmount.toLocaleString()}`}
+                  <button className="btn-secondary" onClick={() => { setShowModal(false); setMsg({ type:"", text:"" }); setTrustScoreDetail(null); }}>Cancel</button>
+                  <button className="btn-primary" onClick={placeOrder} disabled={ordering || selected.quantity < orderQty} style={{ flex:1, background: selected.isPrebooking ? "var(--yellow-wheat)" : "", color: selected.isPrebooking ? "#000" : "" }}>
+                    {ordering ? t("loading") : selected.isPrebooking ? `⏳ Confirm Pre-order — ₹${totalAmount.toLocaleString()}` : `✅ Confirm — ₹${totalAmount.toLocaleString()}`}
                   </button>
                 </div>
               </>
             )}
           </div>
         </div>
+      )}
+
+      {/* Close suggestions when clicking outside */}
+      {showSuggestions && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 40 }} onClick={() => setShowSuggestions(false)} />
+      )}
+      {trackingOrder && (
+        <LiveMapModal order={trackingOrder} onClose={() => setTrackingOrder(null)} />
+      )}
+      {/* Bill is rendered inside the order modal above */}
+      
+      {showPaymentModal && (
+        <PaymentModal 
+          amount={totalAmount} 
+          onClose={() => { setShowPaymentModal(false); setOrdering(false); }} 
+          onSuccess={handlePaymentSuccess} 
+        />
+      )}
+
+      {showFarmTour && (
+        <FarmTourModal url={showFarmTour} onClose={() => setShowFarmTour(null)} />
+      )}
+      </>
       )}
     </motion.div>
   );

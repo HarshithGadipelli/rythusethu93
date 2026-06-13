@@ -17,7 +17,9 @@ const farmerSchema = new mongoose.Schema({
   verified: { type: Boolean, default: false },
   aadhaarVerified: { type: Boolean, default: false },
   profileImage: { type: String, default: "" },
-  bio: { type: String, default: "" }
+  bio: { type: String, default: "" },
+  trustScore: { type: Number, default: 0, min: 0, max: 100 },
+  trustGrade: { type: String, default: "New", enum: ["Platinum", "Gold", "Silver", "Bronze", "New"] }
 }, { timestamps: true });
 
 export default mongoose.model("Farmer", farmerSchema);

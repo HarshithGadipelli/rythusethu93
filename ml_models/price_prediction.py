@@ -1,5 +1,8 @@
 import sys
 import json
+import os
+import pandas as pd
+import joblib
 from pymongo import MongoClient
 
 # Connect to MongoDB
@@ -96,32 +99,74 @@ def predict_price(crop_name, season="kharif", quantity=100):
         platform_avg = sum(platform_prices) / len(platform_prices)
     else:
         platform_avg = base["avg"]
+        
+    optimal_price = None
+    used_ml = False
     
-    # Season multiplier
-    season_data = SEASON_MULTIPLIER.get(season, {"default": 1.0})
-    multiplier = season_data.get(crop_lower, season_data["default"])
-    
-    # Supply-demand adjustment
-    supply_factor = 1.0
-    if supply_count > 5:
-        supply_factor = 0.9  # More supply = lower price
-    elif supply_count <= 1:
-        supply_factor = 1.15  # Low supply = higher price
-    
-    demand_factor = 1.0 + (demand_score - 5) * 0.03  # ±3% per point above/below 5
-    
-    # Quantity discount
-    qty_factor = 1.0
-    if quantity >= 500:
-        qty_factor = 0.92
-    elif quantity >= 200:
-        qty_factor = 0.95
-    elif quantity >= 100:
-        qty_factor = 0.98
-    
-    # Final price calculation
-    optimal_price = platform_avg * multiplier * supply_factor * demand_factor * qty_factor
-    optimal_price = round(max(optimal_price, base["min"]), 2)
+    # TRY ML MODEL FIRST
+    try:
+        model_path = os.path.join(os.path.dirname(__file__), "price_model.pkl")
+        columns_path = os.path.join(os.path.dirname(__file__), "model_columns.pkl")
+        
+        if os.path.exists(model_path) and os.path.exists(columns_path):
+            model = joblib.load(model_path)
+            model_columns = joblib.load(columns_path)
+            
+            # Create a dataframe for the input
+            # Capitalize crop name to match dataset generator (e.g., 'Tomato', 'Rice')
+            formatted_crop = crop_name.capitalize()
+            
+            input_data = pd.DataFrame([{
+                "crop": formatted_crop,
+                "season": season.lower(),
+                "supply_tons": float(supply_count * 10), # Mock supply based on count
+                "demand_score": float(demand_score),
+                "weather_temp_c": 30.0, # Default temp
+                "weather_humidity_pct": 60.0 # Default humidity
+            }])
+            
+            # One hot encode
+            input_encoded = pd.get_dummies(input_data, columns=["crop", "season"])
+            
+            # Reindex to ensure it matches the trained model features
+            input_encoded = input_encoded.reindex(columns=model_columns, fill_value=0)
+            
+            # Predict
+            ml_prediction = model.predict(input_encoded)[0]
+            optimal_price = round(ml_prediction, 2)
+            used_ml = True
+            
+    except Exception as e:
+        # Silently fail and use fallback
+        pass
+
+    # FALLBACK LOGIC
+    if optimal_price is None:
+        # Season multiplier
+        season_data = SEASON_MULTIPLIER.get(season, {"default": 1.0})
+        multiplier = season_data.get(crop_lower, season_data["default"])
+        
+        # Supply-demand adjustment
+        supply_factor = 1.0
+        if supply_count > 5:
+            supply_factor = 0.9  # More supply = lower price
+        elif supply_count <= 1:
+            supply_factor = 1.15  # Low supply = higher price
+        
+        demand_factor = 1.0 + (demand_score - 5) * 0.03  # ±3% per point above/below 5
+        
+        # Quantity discount
+        qty_factor = 1.0
+        if quantity >= 500:
+            qty_factor = 0.92
+        elif quantity >= 200:
+            qty_factor = 0.95
+        elif quantity >= 100:
+            qty_factor = 0.98
+        
+        # Final price calculation
+        optimal_price = platform_avg * multiplier * supply_factor * demand_factor * qty_factor
+        optimal_price = round(max(optimal_price, base["min"]), 2)
     
     # Price range
     low_price = round(optimal_price * 0.85, 2)
@@ -137,12 +182,7 @@ def predict_price(crop_name, season="kharif", quantity=100):
         "platform_avg": round(platform_avg, 2),
         "supply_on_platform": supply_count,
         "demand_score": demand_score,
-        "factors": {
-            "season_effect": f"{round((multiplier - 1) * 100)}%",
-            "supply_effect": f"{round((supply_factor - 1) * 100)}%",
-            "demand_effect": f"{round((demand_factor - 1) * 100)}%",
-            "quantity_discount": f"{round((1 - qty_factor) * 100)}%"
-        },
+        "used_ml_model": used_ml,
         "recommendation": (
             f"Sell at ₹{optimal_price}/kg for best results. "
             f"{'High demand — consider increasing quantity.' if demand_score >= 7 else 'Moderate demand.'} "

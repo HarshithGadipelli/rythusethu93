@@ -1,3 +1,4 @@
+import { BASE_URL } from '../../api/api';
 import { useState, useEffect } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useLang } from "../../context/LangContext";
@@ -5,8 +6,49 @@ import { useVoiceInput } from "../../utils/useVoiceInput";
 import AutoSuggestInput from "../../components/AutoSuggestInput";
 import API from "../../api/api";
 import { io } from "socket.io-client";
+import AdminFinancials from "./AdminFinancials";
 
-const TABS = ["overview","users","verification","orders","deliveries","profit"];
+const TABS = ["overview","users","verification","orders","deliveries","profit","security","support", "tips"];
+
+const AdminTips = ({ stats }) => {
+  const tips = [
+    "📈 Analyze daily revenue trends. If platform profit dips, consider dynamic pricing or promotional discounts.",
+    "🛡️ Maintain a high trust ecosystem: promptly review and act on agent mismatch reports.",
+    "🧑‍🌾 Engage farmers with regular broadcast messages containing seasonal farming tips to boost their yields.",
+    "🚀 If order volume is high but assigned deliveries are low, onboard more delivery agents in high-demand zip codes.",
+    "🎁 Consider adding a 'Nutritional Tips' broadcast to customers to boost demand for organic and pesticide-free crops."
+  ];
+
+  return (
+    <div className="glass-card mt-3">
+      <h3 className="section-title">💡 Marketing & Management Tips</h3>
+      <p style={{ color:"var(--text-muted)", fontSize:"0.85rem", marginBottom:"1rem" }}>Actionable insights based on platform activity to improve operations and profitability:</p>
+      
+      <div className="grid-2" style={{ marginBottom: "1.5rem" }}>
+        <div style={{ background: "rgba(59, 130, 246, 0.1)", border: "1px solid rgba(59, 130, 246, 0.2)", padding: "1rem", borderRadius: "8px" }}>
+          <h4 style={{ color: "var(--blue-light)", marginBottom: "0.5rem" }}>Demand Analysis</h4>
+          <p style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+            Current pending orders: <strong>{stats?.pendingOrders || 0}</strong>. {stats?.pendingOrders > 50 ? "High demand! Ensure agents are assigned promptly." : "Stable demand."}
+          </p>
+        </div>
+        <div style={{ background: "rgba(234, 179, 8, 0.1)", border: "1px solid rgba(234, 179, 8, 0.2)", padding: "1rem", borderRadius: "8px" }}>
+          <h4 style={{ color: "var(--yellow-wheat)", marginBottom: "0.5rem" }}>Platform Revenue</h4>
+          <p style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+            Total Profit: <strong>₹{(stats?.platformProfit || 0).toLocaleString()}</strong>. {stats?.platformProfit < 5000 ? "Consider running a marketing campaign to boost platform usage." : "Revenue is healthy."}
+          </p>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.8rem" }}>
+        {tips.map((t, i) => (
+          <div key={i} style={{ background: "rgba(255, 255, 255, 0.05)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(255, 255, 255, 0.1)" }}>
+            {t}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 export default function AdminDashboard() {
   const { user } = useAuth();
@@ -19,15 +61,18 @@ export default function AdminDashboard() {
   const [agents, setAgents] = useState([]);
   const [stats, setStats] = useState({});
   const [deliveries, setDeliveries] = useState([]);
+  const [tickets, setTickets] = useState([]);
+  const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState({ type:"", text:"" });
   const [assignModal, setAssignModal] = useState(null);
   const [search, setSearch] = useState("");
+  const [broadcastMsg, setBroadcastMsg] = useState("");
   const { listening, activeField, interim, startListening } = useVoiceInput(lang || "en");
 
   useEffect(() => {
     loadAll();
-    const socket = io("http://localhost:5000");
+    const socket = io(BASE_URL);
     socket.on("order_created", () => loadAll());
     socket.on("order_updated", () => loadAll());
     socket.on("delivery_updated", () => loadAll());
@@ -37,13 +82,15 @@ export default function AdminDashboard() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [ur, or, cr, ag, st, dl] = await Promise.all([
+      const [ur, or, cr, ag, st, dl, tk, rp] = await Promise.all([
         API.get("/admin/users"),
         API.get("/admin/orders"),
         API.get("/crops"),
         API.get("/admin/agents"),
         API.get("/admin/stats"),
         API.get("/admin/deliveries"),
+        API.get("/tickets/admin"),
+        API.get("/reports")
       ]);
       setUsers(ur.data);
       setOrders(or.data);
@@ -51,6 +98,8 @@ export default function AdminDashboard() {
       setAgents(ag.data);
       setStats(st.data);
       setDeliveries(dl.data);
+      setTickets(tk.data);
+      setReports(rp.data);
     } catch(e) {
       setMsg({ type:"error", text:"Failed to load data." });
     } finally { setLoading(false); }
@@ -93,6 +142,27 @@ export default function AdminDashboard() {
       setAssignModal(null);
       loadAll();
     } catch { flash("error","Failed to assign agent."); }
+  };
+
+  const sendBroadcast = () => {
+    if (!broadcastMsg.trim()) return flash("error", "Message cannot be empty.");
+    const socket = io(BASE_URL);
+    socket.emit("admin_broadcast", { message: broadcastMsg, timestamp: Date.now() });
+    flash("success", "📢 Broadcast sent to all online users!");
+    setBroadcastMsg("");
+    socket.disconnect();
+  };
+
+  const getDistance = (lat1, lon1, lat2, lon2) => {
+    if (!lat1 || !lon1 || !lat2 || !lon2) return Infinity;
+    const R = 6371; // km
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+              Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+              Math.sin(dLon/2) * Math.sin(dLon/2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R * c;
   };
 
   const roleColor = { farmer:"badge-green", customer:"badge-blue", agent:"badge-yellow", admin:"badge-red" };
@@ -142,7 +212,11 @@ export default function AdminDashboard() {
           { k:"verification", l:`🌾 Verify (${pendingFarmers.length})` },
           { k:"orders",  l:`📦 Orders (${orders.length})` },
           { k:"deliveries", l:`🚚 Delivery (${needsDelivery.length})` },
-          { k:"profit",  l:"💰 Profit" },
+          { k:"financials", l:"💵 Financial Ledger" },
+          { k:"security",l:"🛡️ Security" },
+          { k:"support", l:`🎫 Tickets (${tickets.length})` },
+          { k:"broadcast", l:"📢 Broadcast" },
+          { k:"tips", l:"💡 Growth Tips" }
         ].map(tb => (
           <button key={tb.k} className={`tab-btn ${tab===tb.k?"active":""}`} onClick={() => setTab(tb.k)}>
             {tb.l}
@@ -373,6 +447,11 @@ export default function AdminDashboard() {
             </div>
           )}
 
+          {/* ── FINANCIAL LEDGER ── */}
+          {tab === "financials" && (
+            <AdminFinancials />
+          )}
+
           {/* ── PROFIT MANAGEMENT ── */}
           {tab === "profit" && (
             <div>
@@ -413,36 +492,195 @@ export default function AdminDashboard() {
                     );
                   })
                 ) : (
-                  <p style={{ color:"var(--text-muted)" }}>No revenue data yet. Revenue will appear once orders are placed.</p>
+                  <p style={{ color:"var(--text-muted)" }}>No revenue data yet.</p>
                 )}
               </div>
+            </div>
+          )}
 
-              <div className="glass-card mt-3">
-                <h3 className="section-title">💵 Farmer Payouts</h3>
-                <p style={{ color:"var(--green-pale)", fontSize:"0.85rem", marginBottom:"1rem" }}>
-                  Farmer payout = Order subtotal - Platform fee (5%)
-                </p>
+          {/* ── SECURITY & RULES ── */}
+          {tab === "security" && (
+            <div>
+              <h3 className="section-title mb-2">🚨 Misuse & Mismatch Reports</h3>
+              {reports.length === 0 ? (
+                <div className="glass-card text-center text-muted p-4">No reports found.</div>
+              ) : (
+                <div style={{ display:"flex", flexDirection:"column", gap:"1rem" }}>
+                  {reports.map(r => (
+                    <div key={r._id} className="glass-card">
+                      <div className="flex-between mb-2">
+                        <strong style={{ color:"var(--red-light)" }}>Order #{r.billNumber} Mismatch</strong>
+                        <span className={`badge ${r.reportResolution==="pending"?"badge-yellow":r.reportResolution==="penalized"?"badge-red":"badge-green"}`}>
+                          {r.reportResolution?.toUpperCase()}
+                        </span>
+                      </div>
+                      <p style={{ fontSize:"0.85rem", color:"var(--text-muted)" }}>Agent reported: {r.agentReportReason}</p>
+                      <p style={{ fontSize:"0.85rem", color:"var(--green-pale)" }}>Farmer: {r.farmer?.name}</p>
+                      
+                      {r.reportResolution === "pending" && (
+                        <div style={{ marginTop:"1rem", display:"flex", gap:"0.5rem" }}>
+                          <button className="btn-danger" style={{ width:"auto" }} onClick={async () => {
+                            try {
+                              await API.put(`/reports/${r._id}/penalize`, { penaltyPoints: 50, adminId: user._id });
+                              flash("success", "Farmer penalized."); loadAll();
+                            } catch(e) { flash("error", "Error penalizing."); }
+                          }}>Penalize Farmer</button>
+                          
+                          <button className="btn-secondary" style={{ width:"auto" }} onClick={async () => {
+                            try {
+                              await API.put(`/reports/${r._id}/dismiss`, { adminId: user._id });
+                              flash("success", "Report dismissed."); loadAll();
+                            } catch(e) { flash("error", "Error dismissing."); }
+                          }}>Dismiss</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <h3 className="section-title mb-2 mt-4">👮 Platform Guidelines & Verification</h3>
+              <div className="glass-card mb-3" style={{ background: "rgba(34, 197, 94, 0.05)", borderLeft: "4px solid var(--green-primary)" }}>
+                <h4 style={{ color: "var(--green-light)", marginBottom: "0.5rem" }}>Community Guidelines & Enforcement</h4>
+                <ul style={{ color: "var(--cream)", fontSize: "0.85rem", paddingLeft: "1.2rem", margin: 0, display: "flex", flexDirection: "column", gap: "0.3rem" }}>
+                  <li><strong>Farmers:</strong> Must accurately list crop quality, quantity, and organic/pesticide-free status. Fake certifications or misleading photos warrant a strike.</li>
+                  <li><strong>Agents:</strong> Must upload genuine photos of the farm and the market upon pickup/delivery. Tampering with products or delayed deliveries without reason warrant a strike.</li>
+                  <li><strong>Customers:</strong> Must not abuse the return policy or initiate fake COD orders. Repeated offenses lead to suspension.</li>
+                </ul>
+              </div>
+
+              <h3 className="section-title mb-2">User Trust & Strike Management</h3>
+              <div className="glass-card" style={{ overflowX:"auto" }}>
                 <table className="rs-table">
-                  <thead><tr><th>Farmer</th><th>Orders</th><th>Revenue</th><th>Platform Fee</th><th>Payout</th></tr></thead>
+                  <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Trust / Delivery Score</th><th>Strikes</th><th>Action</th></tr></thead>
                   <tbody>
-                    {users.filter(u => u.role === "farmer").map(farmer => {
-                      const farmerOrders = orders.filter(o => (o.farmer?._id || o.farmer) === farmer._id);
-                      const revenue = farmerOrders.reduce((a, o) => a + (o.subtotal || o.totalAmount || 0), 0);
-                      const fee = Math.round(revenue * 0.05);
-                      return (
-                        <tr key={farmer._id}>
-                          <td><strong style={{ color:"var(--cream)" }}>{farmer.name}</strong></td>
-                          <td style={{ color:"var(--cream)" }}>{farmerOrders.length}</td>
-                          <td style={{ color:"var(--yellow-wheat)" }}>₹{revenue.toLocaleString()}</td>
-                          <td style={{ color:"var(--text-muted)" }}>₹{fee.toLocaleString()}</td>
-                          <td style={{ color:"var(--green-light)", fontWeight:700 }}>₹{(revenue - fee).toLocaleString()}</td>
-                        </tr>
-                      );
-                    })}
+                    {users.map(u => (
+                      <tr key={u._id}>
+                        <td style={{ color:"var(--cream)" }}>
+                          {u.name}
+                          <div style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>{u.phone || u.email}</div>
+                        </td>
+                        <td style={{ color:"var(--green-pale)", textTransform: "capitalize" }}>{u.role}</td>
+                        <td><span className={`badge ${u.accountStatus==="active"?"badge-green":u.accountStatus==="suspended"?"badge-yellow":"badge-red"}`}>{u.accountStatus}</span></td>
+                        <td>
+                          {u.role === "agent" ? (
+                            <span style={{ color: u.deliveryScore > 80 ? "var(--green-light)" : "var(--yellow-wheat)" }}>{u.deliveryScore || 0}/100 Delivery</span>
+                          ) : (
+                            <span style={{ color: u.trustScore > 80 ? "var(--green-light)" : "var(--yellow-wheat)" }}>{u.trustScore || 85}/100 Trust</span>
+                          )}
+                        </td>
+                        <td style={{ color: u.strikes > 0 ? "var(--red-light)" : "var(--text-muted)", fontWeight: "bold" }}>{u.strikes || 0}</td>
+                        <td>
+                          {u.accountStatus === "active" ? (
+                            <div style={{ display: "flex", gap: "0.5rem" }}>
+                              <button className="btn-warn" style={{ fontSize:"0.7rem", padding:"0.2rem 0.5rem", width: "auto" }} onClick={async () => {
+                                const reason = prompt(`Reason for striking ${u.name}? (e.g., 'Misleading photo', 'Fake certification')`);
+                                if (!reason) return;
+                                try { await API.put(`/admin/users/${u._id}/strike`, { reason }); flash("success", `Strike added for: ${reason}`); loadAll(); } catch(e) { flash("error", "Error adding strike."); }
+                              }}>+ Strike</button>
+                              <button className="btn-secondary" style={{ fontSize:"0.7rem", padding:"0.2rem 0.5rem", width: "auto" }} onClick={async () => {
+                                if (confirm(`Suspend ${u.name}'s account immediately?`)) {
+                                  try { await API.put(`/admin/users/${u._id}/status`, { status: "suspended" }); flash("success", "Account suspended."); loadAll(); } catch(e) { flash("error", "Error suspending."); }
+                                }
+                              }}>Suspend</button>
+                            </div>
+                          ) : (
+                            <button className="btn-primary" style={{ fontSize:"0.7rem", padding:"0.2rem 0.5rem", width: "auto" }} onClick={async () => {
+                              try { await API.put(`/admin/users/${u._id}/status`, { status: "active" }); flash("success", "User restored."); loadAll(); } catch(e) { flash("error", "Error restoring."); }
+                            }}>Restore</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
             </div>
+          )}
+
+          {/* ── SUPPORT TICKETS ── */}
+          {tab === "support" && (
+            <div>
+              <h3 className="section-title mb-2">🎫 Support Tickets</h3>
+              {tickets.length === 0 ? (
+                <div className="glass-card text-center text-muted p-4">No support tickets found.</div>
+              ) : (
+                <div style={{ display:"flex", flexDirection:"column", gap:"1rem" }}>
+                  {tickets.map(t => (
+                    <div key={t._id} className="glass-card">
+                      <div className="flex-between mb-2">
+                        <div>
+                          <strong style={{ color:"var(--cream)" }}>{t.subject}</strong>
+                          <span className="badge badge-blue ml-2">{t.priority}</span>
+                        </div>
+                        <span className={`badge ${t.status==="resolved"?"badge-green":t.status==="open"?"badge-red":"badge-yellow"}`}>
+                          {t.status?.toUpperCase()}
+                        </span>
+                      </div>
+                      <p style={{ fontSize:"0.85rem", color:"var(--text-muted)", marginBottom:"1rem" }}>{t.description}</p>
+                      
+                      <div style={{ background:"rgba(0,0,0,0.2)", padding:"1rem", borderRadius:"8px", marginBottom:"1rem" }}>
+                        {t.responses.map((r, i) => (
+                          <div key={i} style={{ marginBottom:"0.5rem" }}>
+                            <strong style={{ color:"var(--green-pale)", fontSize:"0.8rem" }}>{r.senderName}: </strong>
+                            <span style={{ color:"var(--cream)", fontSize:"0.85rem" }}>{r.message}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {t.status !== "resolved" && (
+                        <div style={{ display:"flex", gap:"0.5rem" }}>
+                          <input id={`reply-${t._id}`} className="rs-input" style={{ flex:1 }} placeholder="Type reply..." />
+                          <button className="btn-primary" style={{ width:"auto" }} onClick={async () => {
+                            const val = document.getElementById(`reply-${t._id}`).value;
+                            if (!val) return;
+                            try {
+                              await API.post(`/tickets/${t._id}/reply`, { sender: user._id, senderName: "Admin", message: val });
+                              document.getElementById(`reply-${t._id}`).value = "";
+                              flash("success", "Replied!"); loadAll();
+                            } catch(e) { flash("error", "Error replying."); }
+                          }}>Reply</button>
+                          <button className="btn-secondary" style={{ width:"auto" }} onClick={async () => {
+                            try {
+                              await API.put(`/tickets/${t._id}/resolve`, { adminId: user._id });
+                              flash("success", "Ticket resolved."); loadAll();
+                            } catch(e) { flash("error", "Error."); }
+                          }}>Resolve</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── BROADCAST TAB ── */}
+          {tab === "broadcast" && (
+            <div className="glass-card" style={{ maxWidth: 600, margin: "0 auto" }}>
+              <h3 className="section-title">📢 Send Global Broadcast</h3>
+              <p style={{ color: "var(--text-muted)", fontSize: "0.85rem", marginBottom: "1.5rem" }}>
+                Send a real-time notification to all connected users (Farmers, Customers, Agents). Useful for urgent updates, policy changes, or system maintenance alerts.
+              </p>
+              <div className="form-group">
+                <label className="field-label">Message</label>
+                <textarea 
+                  className="rs-input" 
+                  rows="4" 
+                  placeholder="e.g. System maintenance scheduled at midnight..."
+                  value={broadcastMsg}
+                  onChange={(e) => setBroadcastMsg(e.target.value)}
+                />
+              </div>
+              <button className="btn-primary mt-2" onClick={sendBroadcast}>
+                📢 Broadcast Now
+              </button>
+            </div>
+          )}
+
+          {/* ── GROWTH TIPS TAB ── */}
+          {tab === "tips" && (
+            <AdminTips stats={stats} />
           )}
         </>
       )}
@@ -464,12 +702,32 @@ export default function AdminDashboard() {
               <p style={{ color:"var(--text-muted)" }}>No delivery agents registered yet.</p>
             ) : (
               <div style={{ display:"flex", flexDirection:"column", gap:"0.75rem" }}>
-                {agents.map(a => (
+                {agents.map(a => {
+                  const dist = getDistance(assignModal.deliveryLatitude, assignModal.deliveryLongitude, a.latitude, a.longitude);
+                  const isNear = dist < 10;
+                  return { ...a, dist, isNear };
+                }).sort((a, b) => a.dist - b.dist).map(a => (
                   <div key={a._id} className="delivery-option" onClick={() => assignAgent(assignModal._id, a._id)}
-                    style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+                    style={{ 
+                      display:"flex", justifyContent:"space-between", alignItems:"center",
+                      border: a.isNear ? "1px solid var(--green-light)" : "1px solid rgba(255,255,255,0.1)",
+                      background: a.isNear ? "rgba(34, 197, 94, 0.05)" : "transparent",
+                      padding: "0.5rem", borderRadius: "8px", cursor: "pointer"
+                    }}>
                     <div>
-                      <h4>{a.name}</h4>
+                      <h4 style={{ color: a.isNear ? "var(--green-light)" : "var(--cream)" }}>
+                        {a.name} {a.isNear && "📍 (Best Match)"}
+                      </h4>
                       <p>{a.phone || "No phone"} • {a.location?.substring(0,25) || "No location"}</p>
+                      {a.dist !== Infinity ? (
+                        <p style={{ color:"var(--yellow-wheat)", fontSize:"0.75rem", marginTop:"0.2rem" }}>
+                          🛣️ ~{a.dist.toFixed(1)} km away from delivery location
+                        </p>
+                      ) : (
+                        <p style={{ color:"var(--text-muted)", fontSize:"0.75rem", marginTop:"0.2rem" }}>
+                          📍 Unknown exact distance
+                        </p>
+                      )}
                     </div>
                     <button className="btn-primary" style={{ width:"auto", padding:"0.5rem 1rem", fontSize:"0.82rem" }}>Assign</button>
                   </div>
@@ -484,3 +742,4 @@ export default function AdminDashboard() {
     </div>
   );
 }
+

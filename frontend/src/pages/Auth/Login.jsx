@@ -16,6 +16,12 @@ export default function Login() {
   const [error, setError] = useState("");
   const [showPass, setShowPass] = useState(false);
 
+  const readAloud = (label, value) => {
+    const text = value ? `${label} is currently set to ${value}` : `Please enter ${label}`;
+    const u = new SpeechSynthesisUtterance(text);
+    window.speechSynthesis.speak(u);
+  };
+
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const handleVoice = (field) => {
@@ -67,7 +73,10 @@ export default function Login() {
 
           {/* Email */}
           <div className="form-group">
-            <label className="field-label">{t("email")}</label>
+            <label className="field-label" style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>{t("email")}</span>
+              <button type="button" className="btn-icon" onClick={() => readAloud("Email", form.email)} style={{ padding: 0 }}>🔊</button>
+            </label>
             <div className="input-wrapper">
               <input
                 className="rs-input"
@@ -89,7 +98,9 @@ export default function Login() {
 
           {/* Password */}
           <div className="form-group">
-            <label className="field-label">{t("password")}</label>
+            <label className="field-label" style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>{t("password")}</span>
+            </label>
             <div className="input-wrapper">
               <input
                 className="rs-input"

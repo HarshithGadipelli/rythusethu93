@@ -4,6 +4,8 @@ import User from "../models/User.js";
 import Crop from "../models/Crop.js";
 import Delivery from "../models/Delivery.js";
 import Farmer from "../models/Farmer.js";
+import Notification from "../models/Notification.js";
+import GlobalConfig from "../models/GlobalConfig.js";
 
 const router = express.Router();
 
@@ -26,6 +28,44 @@ router.delete("/users/:id", async (req, res) => {
 router.put("/users/:id/role", async (req, res) => {
   try {
     const user = await User.findByIdAndUpdate(req.params.id, { role: req.body.role }, { new: true }).select("-password");
+    res.json(user);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ─── SECURITY & RULES ───
+router.put("/users/:id/strike", async (req, res) => {
+  try {
+    const { reason, adminId } = req.body;
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: "User not found" });
+    
+    user.strikes += 1;
+    
+    // Penalize scores based on role
+    if (user.role === "agent") {
+      user.deliveryScore = Math.max(0, user.deliveryScore - 15);
+    } else {
+      user.trustScore = Math.max(0, user.trustScore - 15);
+    }
+
+    // Auto-suspend on 3 strikes
+    if (user.strikes >= 3) {
+      user.accountStatus = "suspended";
+    }
+    await user.save();
+
+    // Log this somewhere or notify user
+    const io = req.app?.get?.("io");
+    if (io) io.emit("user_struck", { userId: user._id, strikes: user.strikes, reason });
+
+    res.json(user);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.put("/users/:id/status", async (req, res) => {
+  try {
+    const { status, reason } = req.body; // status: "active", "suspended", "banned"
+    const user = await User.findByIdAndUpdate(req.params.id, { accountStatus: status }, { new: true }).select("-password");
     res.json(user);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -158,6 +198,127 @@ router.get("/agents", async (req, res) => {
     const agents = await User.find({ role: "agent" }).select("-password");
     res.json(agents);
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ─── PENDING FARMERS (with verification photos) ───
+router.get("/pending-farmers", async (req, res) => {
+  try {
+    const pendingUsers = await User.find({ role: "farmer", isVerified: false }).select("-password").sort({ createdAt: -1 });
+    const result = [];
+    for (const user of pendingUsers) {
+      const farmerProfile = await Farmer.findOne({ user: user._id });
+      result.push({
+        user,
+        farmerProfile: farmerProfile || {},
+        photos: {
+          farmerPhoto: farmerProfile?.farmerPhoto || "",
+          farmPhoto: farmerProfile?.farmPhoto || "",
+          productPhoto: farmerProfile?.productPhoto || ""
+        }
+      });
+    }
+    res.json(result);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+// ─── ADMIN FINANCIAL LEDGER ───
+router.get("/financials", async (req, res) => {
+  try {
+    const farmers = await User.find({ role: "farmer", pendingSettlement: { $gt: 0 } }).select("name email phone pendingSettlement");
+    const agentsOwed = await User.find({ role: "agent", walletBalance: { $gt: 0 } }).select("name email phone walletBalance");
+    const agentsHoldingCash = await User.find({ role: "agent", cashInHand: { $gt: 0 } }).select("name email phone cashInHand");
+    
+    // Total accumulated platform revenue
+    const orders = await Order.find({ adminRevenue: { $gt: 0 } });
+    const totalPlatformRevenue = orders.reduce((sum, o) => sum + (o.adminRevenue || 0), 0);
+
+    const totalOwedToFarmers = farmers.reduce((sum, f) => sum + (f.pendingSettlement || 0), 0);
+    const totalAgentPayOwed = agentsOwed.reduce((sum, a) => sum + (a.walletBalance || 0), 0);
+    const totalCashWithAgents = agentsHoldingCash.reduce((sum, a) => sum + (a.cashInHand || 0), 0);
+
+    res.json({
+      totalPlatformRevenue,
+      totalOwedToFarmers,
+      totalAgentPayOwed,
+      totalCashWithAgents,
+      farmers,
+      agentsOwed,
+      agentsHoldingCash
+    });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.post("/settle/farmer/:id", async (req, res) => {
+  try {
+    const farmer = await User.findById(req.params.id);
+    if (!farmer) return res.status(404).json({ error: "Farmer not found" });
+    
+    // Clear farmer balance
+    farmer.pendingSettlement = 0;
+    await farmer.save();
+    res.json({ message: "Farmer settled successfully", farmer });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.post("/settle/agent-collect/:id", async (req, res) => {
+  try {
+    const agent = await User.findById(req.params.id);
+    if (!agent) return res.status(404).json({ error: "Agent not found" });
+    
+    // Admin collected COD cash from agent
+    agent.cashInHand = 0;
+    await agent.save();
+    res.json({ message: "Cash collected from agent", agent });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.post("/settle/agent-pay/:id", async (req, res) => {
+  try {
+    const agent = await User.findById(req.params.id);
+    if (!agent) return res.status(404).json({ error: "Agent not found" });
+    
+    // Admin paid the agent their weekly delivery fees
+    agent.walletBalance = 0;
+    await agent.save();
+    res.json({ message: "Agent weekly pay settled", agent });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ─── FESTIVAL MODE ───
+router.post("/festival", async (req, res) => {
+  try {
+    const { isFestivalActive, discountPercentage, festivalMessage } = req.body;
+    let config = await GlobalConfig.findOne();
+    if (!config) {
+      config = new GlobalConfig();
+    }
+    config.isFestivalActive = isFestivalActive !== undefined ? isFestivalActive : !config.isFestivalActive;
+    if (discountPercentage) config.discountPercentage = discountPercentage;
+    if (festivalMessage) config.festivalMessage = festivalMessage;
+    
+    await config.save();
+
+    if (config.isFestivalActive) {
+      // Bulk notify all farmers
+      const farmers = await User.find({ role: "farmer" });
+      const notifications = farmers.map(f => ({
+        user: f._id,
+        title: "🎉 Festival Mode Activated!",
+        message: config.festivalMessage + " Please ensure you are ready with enough stock to handle the increased demand.",
+        type: "system",
+        priority: "high"
+      }));
+      if (notifications.length > 0) {
+        await Notification.insertMany(notifications);
+      }
+      
+      const io = req.app.get("io");
+      if (io) io.emit("festival_activated", config);
+    }
+
+    res.json(config);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 export default router;

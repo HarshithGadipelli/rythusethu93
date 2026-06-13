@@ -1,3 +1,4 @@
+import { BASE_URL } from '../api/api';
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Mic, MicOff, X, Sparkles, Send, Loader2 } from "lucide-react";
@@ -16,6 +17,70 @@ export default function AIAssistant() {
   const [loading, setLoading] = useState(false);
   const recognitionRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const silenceTimerRef = useRef(null);
+  const [voicePersona, setVoicePersona] = useState({ pitch: 1, rate: 0.9, lang: "en-IN" });
+
+  useEffect(() => {
+    // Pick a random male/female persona for this session
+    setVoicePersona({
+      pitch: Math.random() > 0.5 ? 1.2 : 0.8,
+      rate: 0.9,
+    });
+  }, []);
+
+  const speak = (text, autoListenAfter = false) => {
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text.replace(/[#*`_]/g, ''));
+      const localeMap = { en: "en-IN", te: "te-IN", hi: "hi-IN", kn: "kn-IN", ta: "ta-IN", mr: "mr-IN", bn: "bn-IN", gu: "gu-IN", pa: "pa-IN", ml: "ml-IN", ur: "ur-IN" };
+      const targetLang = localeMap[lang] || "en-IN";
+      utterance.lang = targetLang;
+      utterance.pitch = voicePersona.pitch;
+      utterance.rate = voicePersona.rate;
+
+      const voices = window.speechSynthesis.getVoices();
+      const regionalVoice = voices.find(v => v.lang === targetLang) || voices.find(v => v.lang.includes(lang));
+      if (regionalVoice) {
+        utterance.voice = regionalVoice;
+      }
+      
+      utterance.onend = () => {
+        if (autoListenAfter || text.includes("?")) {
+          setTimeout(() => {
+            if (!isListening) toggleListen();
+          }, 500);
+        }
+      };
+      
+      window.speechSynthesis.speak(utterance);
+    } catch (e) {
+      console.warn("Speech synthesis failed", e);
+    }
+  };
+
+  // Ambient Noise for assistant
+  useEffect(() => {
+    let ctx, oscillator, gainNode;
+    if (isOpen) {
+      try {
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        if (ctx.state === "suspended") ctx.resume();
+        oscillator = ctx.createOscillator();
+        gainNode = ctx.createGain();
+        oscillator.type = "sine";
+        oscillator.frequency.value = 432; // Calming frequency
+        gainNode.gain.value = 0.01; // Very quiet
+        oscillator.connect(gainNode);
+        gainNode.connect(ctx.destination);
+        oscillator.start();
+      } catch (e) {}
+    }
+    return () => {
+      if (oscillator) {
+        try { oscillator.stop(); ctx.close(); } catch(e){}
+      }
+    };
+  }, [isOpen]);
 
   // Auto-scroll chat
   useEffect(() => {
@@ -26,11 +91,49 @@ export default function AIAssistant() {
   useEffect(() => {
     if (isOpen && messages.length === 0 && user) {
       let welcomeMsg = `Hi ${user.name?.split(' ')[0]}! I'm your AI Assistant. `;
-      if (user.role === "farmer") welcomeMsg += "Tell me what crop you'd like to list today. (e.g., 'I want to sell 50kg of organic tomatoes for 40 rupees')";
-      else if (user.role === "customer" || location.pathname === "/marketplace") welcomeMsg += "What fresh produce are you looking for today? (e.g., 'Show me fresh organic apples')";
-      else welcomeMsg += "How can I help you today?";
+      
+      // Role-specific tips
+      const farmerTips = [
+        "Daily Tip: Keep your soil moisture balanced during the early growth of rice.",
+        "Daily Tip: Use organic compost to boost your trust score on the marketplace.",
+        "Daily Tip: Make sure to upload clear photos of your farm to verify your listings."
+      ];
+      const customerTips = [
+        "Nutritional Tip: Fresh tomatoes are rich in lycopene, great for heart health!",
+        "Did you know? Buying directly from verified farmers ensures 100% pesticide-free produce.",
+        "Shopping Tip: Group buying with friends can unlock festival discounts!"
+      ];
+      const agentTips = [
+        "Delivery Tip: Take the shortest route between Zone A and B to maximize fuel efficiency and earn bonus points.",
+        "Safety Tip: Always verify the crop condition with a quick photo at pickup.",
+        "Efficiency Tip: Consolidate orders in the same village to save time."
+      ];
+      const adminTips = [
+        "Management Tip: Monitor delivery zones with high traffic to assign extra agents.",
+        "Security Tip: Keep an eye on user strikes and investigate misleading photos promptly.",
+        "Platform Tip: High trust scores correlate directly with increased sales volume."
+      ];
 
-      setMessages([{ role: "assistant", text: welcomeMsg }]);
+      let tip = "";
+      if (user.role === "farmer") {
+        tip = farmerTips[Math.floor(Math.random() * farmerTips.length)];
+        welcomeMsg += "Tell me what crop you'd like to list today. (e.g., 'I want to sell 50kg of tomatoes').";
+      } else if (user.role === "agent") {
+        tip = agentTips[Math.floor(Math.random() * agentTips.length)];
+        welcomeMsg += "Ready for your deliveries today?";
+      } else if (user.role === "admin") {
+        tip = adminTips[Math.floor(Math.random() * adminTips.length)];
+        welcomeMsg += "How can I help you manage the platform today?";
+      } else {
+        tip = customerTips[Math.floor(Math.random() * customerTips.length)];
+        welcomeMsg += "What fresh produce are you looking for today? (e.g., 'Show me fresh organic apples').";
+      }
+
+      setMessages([
+        { role: "assistant", text: tip, logId: "tip" },
+        { role: "assistant", text: welcomeMsg, logId: null }
+      ]);
+      speak(`${tip} ... ${welcomeMsg}`);
     }
   }, [isOpen, user, location.pathname, messages.length]);
 
@@ -43,35 +146,81 @@ export default function AIAssistant() {
       return null;
     }
     const recognition = new SpeechRecognition();
-    recognition.continuous = false;
+    recognition.continuous = true; // Listen continuously
     recognition.interimResults = true;
     
     // Map lang context to speech locale
-    const localeMap = { en: "en-IN", te: "te-IN", hi: "hi-IN", kn: "kn-IN", ta: "ta-IN" };
+    const localeMap = { en: "en-IN", te: "te-IN", hi: "hi-IN", kn: "kn-IN", ta: "ta-IN", mr: "mr-IN", bn: "bn-IN", gu: "gu-IN", pa: "pa-IN", ml: "ml-IN", ur: "ur-IN" };
     recognition.lang = localeMap[lang] || "en-IN";
 
+    recognition.onstart = () => {
+      // Start 15-second silence timer
+      resetSilenceTimer();
+    };
+
     recognition.onresult = (event) => {
+      resetSilenceTimer(); // reset silence timeout since user is speaking
       let current = "";
+      let finalResult = "";
+      
       for (let i = event.resultIndex; i < event.results.length; ++i) {
-        current += event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalResult += event.results[i][0].transcript;
+        } else {
+          current += event.results[i][0].transcript;
+        }
       }
-      setTranscript(current);
+      
+      setTranscript(prev => finalResult ? finalResult : current);
+      
+      // If the user finished a sentence, process it immediately
+      if (finalResult.trim()) {
+        clearTimeout(silenceTimerRef.current);
+        recognition.stop();
+        handleProcessText(finalResult.trim());
+      }
     };
 
     recognition.onerror = (event) => {
       console.error("Speech recognition error", event.error);
-      setIsListening(false);
+      if (event.error !== 'no-speech') {
+        setIsListening(false);
+        clearTimeout(silenceTimerRef.current);
+      }
     };
 
     recognition.onend = () => {
       setIsListening(false);
-      // Once stopped, if we have a transcript, process it
-      if (transcript.trim()) {
-        handleProcessText(transcript.trim());
-      }
+      clearTimeout(silenceTimerRef.current);
+      // Fallback process if stopped and transcript exists
+      setTranscript(t => {
+        if (t.trim()) handleProcessText(t.trim());
+        return t;
+      });
     };
 
     return recognition;
+  };
+
+  const resetSilenceTimer = () => {
+    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    silenceTimerRef.current = setTimeout(() => {
+      // Silence detected! 
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+        setIsListening(false);
+      }
+      
+      // Find the last assistant message and repeat it
+      setMessages(prev => {
+        const lastMsg = [...prev].reverse().find(m => m.role === 'assistant');
+        if (lastMsg) {
+          // Speak it again and restart listening automatically
+          speak("I didn't catch that. " + lastMsg.text, true);
+        }
+        return prev;
+      });
+    }, 12000); // 12 seconds of silence triggers a repeat
   };
 
   const toggleListen = () => {
@@ -99,41 +248,114 @@ export default function AIAssistant() {
 
     // Determine context based on URL
     let contextStr = "general";
-    if (location.pathname.includes("/farmer")) contextStr = "farmer_add_crop";
+    if (location.pathname.includes("/farmer")) contextStr = "omnipresent_farmer";
     else if (location.pathname.includes("/marketplace")) contextStr = "marketplace_search";
 
     try {
-      const res = await fetch("http://localhost:5000/api/ai/parse", {
+      if (contextStr !== "general") {
+        const parseRes = await fetch("http://localhost:5000/api/ai/parse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: textToProcess, context: contextStr })
+        });
+        const parseData = await parseRes.json();
+        
+        if (parseData.data) {
+          const { intent, targetTab, aiAnswer, reply } = parseData.data;
+
+          // 1. Omnipresent: Handle Navigation
+          if (intent === "navigate_tab" && targetTab) {
+            window.dispatchEvent(new CustomEvent("ai_navigate", { detail: { targetTab } }));
+            let navReply = `Taking you to the ${targetTab} tab.`;
+            setMessages(prev => [...prev, { role: "assistant", text: navReply, logId: null }]);
+            speak(navReply);
+            setLoading(false);
+            return;
+          }
+          
+          // 2. Omnipresent: Handle Add Crop (Start Wizard)
+          if (intent === "add_crop") {
+            window.dispatchEvent(new CustomEvent("ai_start_wizard"));
+            let startReply = "Sure! Let me start the crop listing wizard for you. What crop do you want to list?";
+            setMessages(prev => [...prev, { role: "assistant", text: startReply, logId: null }]);
+            speak(startReply);
+            // Auto listen immediately for the crop name
+            setTimeout(() => { if (!isListening) toggleListen(); }, 3500);
+            setLoading(false);
+            return;
+          }
+
+          // 3. Omnipresent: Handle Farming Doubts
+          if (intent === "farming_doubt" && aiAnswer) {
+            setMessages(prev => [...prev, { role: "assistant", text: aiAnswer, logId: null }]);
+            speak(aiAnswer);
+            setLoading(false);
+            return;
+          }
+
+          // Legacy / Fallback Conversational replies
+          if (reply) {
+            setMessages(prev => [...prev, { role: "assistant", text: reply, logId: null }]);
+            speak(reply);
+            if (reply.includes("?")) {
+              setTimeout(() => { if (!isListening) toggleListen(); }, 2500);
+            }
+            setLoading(false);
+            return;
+          }
+          
+          // Legacy Marketplace autofill
+          if (contextStr === "marketplace_search") {
+            window.dispatchEvent(new CustomEvent("ai_autofill", { 
+              detail: { context: contextStr, parsedData: parseData.data } 
+            }));
+            let mReply = `Searching the marketplace for: ${parseData.data.searchQuery || parseData.data.category || 'crops'}`;
+            setMessages(prev => [...prev, { role: "assistant", text: mReply, logId: null }]);
+            speak(mReply);
+            setLoading(false);
+            return;
+          }
+        }
+      }
+
+      // If no actionable intent or it's a general question, use the RAG Chat endpoint
+      const chatRes = await fetch(`${BASE_URL}/api/ai/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: textToProcess, context: contextStr })
+        body: JSON.stringify({ prompt: textToProcess, role: user.role, userId: user._id })
       });
-      const data = await res.json();
+      const chatData = await chatRes.json();
       
-      if (data.data) {
-        if (data.data.reply) {
-          // Direct conversational reply
-          setMessages(prev => [...prev, { role: "assistant", text: data.data.reply }]);
-        } else {
-          // Actionable form data
-          window.dispatchEvent(new CustomEvent("ai_autofill", { 
-            detail: { context: contextStr, parsedData: data.data } 
-          }));
-
-          let reply = "I've updated the form for you!";
-          if (contextStr === "farmer_add_crop") reply = `Got it! Filled the form with: ${data.data.name || 'Crop'} - ${data.data.quantity || 0}${data.data.unit || 'kg'} at ₹${data.data.price || 0}`;
-          if (contextStr === "marketplace_search") reply = `Searching the marketplace for: ${data.data.searchQuery || data.data.category || 'crops'}`;
-
-          setMessages(prev => [...prev, { role: "assistant", text: reply }]);
-        }
+      if (chatData.response) {
+        setMessages(prev => [...prev, { role: "assistant", text: chatData.response, logId: chatData.logId }]);
+        speak(chatData.response);
       } else {
-        setMessages(prev => [...prev, { role: "assistant", text: "I couldn't quite understand that. Could you try rephrasing?" }]);
+        const errorMsg = "I couldn't quite understand that. Could you try rephrasing?";
+        setMessages(prev => [...prev, { role: "assistant", text: errorMsg }]);
+        speak(errorMsg);
       }
     } catch (error) {
       console.error(error);
-      setMessages(prev => [...prev, { role: "assistant", text: "Oops, my connection to the AI engine failed. Please try again." }]);
+      const errMsg = "Oops, my connection to the AI engine failed. Please try again.";
+      setMessages(prev => [...prev, { role: "assistant", text: errMsg }]);
+      speak(errMsg);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRate = async (logId, score) => {
+    if (!logId) return;
+    try {
+      await fetch(`${BASE_URL}/api/ai/rate/${logId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ score })
+      });
+      // Visually update the message to show it was rated
+      setMessages(prev => prev.map(m => m.logId === logId ? { ...m, rated: score } : m));
+    } catch (e) {
+      console.error("Failed to rate AI");
     }
   };
 
@@ -200,9 +422,20 @@ export default function AIAssistant() {
                     border: msg.role === "user" ? "none" : "1px solid #e2e8f0",
                     borderBottomRightRadius: msg.role === "user" ? "4px" : "16px",
                     borderBottomLeftRadius: msg.role === "assistant" ? "4px" : "16px",
-                    fontSize: "0.9rem", lineHeight: 1.5
+                    fontSize: "0.9rem", lineHeight: 1.5,
+                    display: "flex", flexDirection: "column", gap: "0.5rem"
                   }}>
-                    {msg.text}
+                    <span>{msg.text}</span>
+                    {msg.role === "assistant" && msg.logId && !msg.rated && (
+                      <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.25rem", borderTop: "1px solid #e2e8f0", paddingTop: "0.5rem" }}>
+                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>Helpful?</span>
+                        <button onClick={() => handleRate(msg.logId, 5)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "0.85rem" }}>👍</button>
+                        <button onClick={() => handleRate(msg.logId, 1)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "0.85rem" }}>👎</button>
+                      </div>
+                    )}
+                    {msg.role === "assistant" && msg.rated && (
+                      <span style={{ fontSize: "0.75rem", color: "var(--green-light)", marginTop: "0.25rem" }}>Thanks for the feedback!</span>
+                    )}
                   </div>
                 </div>
               ))}
@@ -270,3 +503,4 @@ export default function AIAssistant() {
     </>
   );
 }
+

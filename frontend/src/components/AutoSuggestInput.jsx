@@ -24,7 +24,16 @@ export default function AutoSuggestInput({
 
   return (
     <div className="form-group" style={{ position: "relative" }}>
-      {label && <label className="field-label">{label}</label>}
+      {label && (
+        <label className="field-label" style={{ display: "flex", justifyContent: "space-between" }}>
+          <span>{label}</span>
+          <button type="button" className="btn-icon" onClick={() => {
+            const text = value ? `${label} is currently set to ${value}` : `Please enter ${label}`;
+            const u = new SpeechSynthesisUtterance(text);
+            window.speechSynthesis.speak(u);
+          }} style={{ padding: 0 }} title="Read Aloud">🔊</button>
+        </label>
+      )}
       <div className="input-wrapper" ref={wrapperRef}>
         <input
           className={className}

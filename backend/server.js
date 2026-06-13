@@ -6,6 +6,7 @@ import { fileURLToPath } from "url";
 import { createServer } from "http";
 import { Server } from "socket.io";
 import connectDB from "./config/db.js";
+import Delivery from "./models/Delivery.js";
 
 import authRoutes from "./routes/authRoutes.js";
 import farmerRoutes from "./routes/farmerRoutes.js";
@@ -19,6 +20,11 @@ import paymentRoutes from "./routes/paymentRoutes.js";
 import aiRoutes from "./routes/aiRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import publicRoutes from "./routes/publicRoutes.js";
+import reportRoutes from "./routes/reportRoutes.js";
+import policyRoutes from "./routes/policyRoutes.js";
+import ticketRoutes from "./routes/ticketRoutes.js";
+import groupRoutes from "./routes/groupRoutes.js";
+import ecommerceRoutes from "./routes/ecommerceRoutes.js";
 
 dotenv.config();
 
@@ -37,6 +43,38 @@ app.set("io", io);
 
 io.on("connection", (socket) => {
   console.log("🟢 Realtime client connected:", socket.id);
+  
+  socket.on("join_agent_room", (agentId) => {
+    socket.join(`agent_${agentId}`);
+  });
+
+  socket.on("agent_location_update", async (data) => {
+    // Broadcast the live update to the room immediately
+    io.to(`agent_${data.agentId}`).emit("agent_location_changed", data);
+
+    // Persist to MongoDB realistically in the background
+    try {
+      if (data.agentId && data.lat && data.lng) {
+        await Delivery.updateMany(
+          { agent: data.agentId, status: "in_transit" },
+          { 
+            $set: { 
+              agentLatitude: data.lat, 
+              agentLongitude: data.lng,
+              lastLocationUpdate: new Date()
+            }
+          }
+        );
+      }
+    } catch (err) {
+      console.error("Failed to update live delivery location to DB", err);
+    }
+  });
+
+  socket.on("admin_broadcast", (data) => {
+    io.emit("admin_broadcast_received", data);
+  });
+
   socket.on("disconnect", () => {
     console.log("🔴 Realtime client disconnected:", socket.id);
   });
@@ -64,6 +102,11 @@ app.use("/api/payment", paymentRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/public", publicRoutes);
+app.use("/api/reports", reportRoutes);
+app.use("/api/policies", policyRoutes);
+app.use("/api/tickets", ticketRoutes);
+app.use("/api/groups", groupRoutes);
+app.use("/api/shop", ecommerceRoutes);
 
 app.get("/", (req, res) => {
   res.send("🌾 Rythu Sethu 4.0 Backend Running");

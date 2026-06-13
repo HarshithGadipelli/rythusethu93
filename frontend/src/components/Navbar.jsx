@@ -1,11 +1,13 @@
+import { BASE_URL } from '../api/api';
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLang } from "../context/LangContext";
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Home, ShoppingBag, Leaf, Truck, Shield, LogOut, User, Bell } from "lucide-react";
+import { Home, ShoppingBag, Leaf, Truck, Shield, LogOut, User, Bell, Headphones, Volume2, VolumeX } from "lucide-react";
 import API from "../api/api";
 import { io } from "socket.io-client";
+import MarketAnnouncer from "./MarketAnnouncer";
 
 export default function Navbar() {
   const { user, logout } = useAuth();
@@ -15,7 +17,16 @@ export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [showNotifs, setShowNotifs] = useState(false);
+  const [isAnnouncerActive, setIsAnnouncerActive] = useState(false);
   const notifRef = useRef(null);
+
+  // Sync announcer icon with Marketplace audio state
+  useEffect(() => {
+    const syncHandler = (e) => setIsAnnouncerActive(e.detail.isActive);
+    window.addEventListener("market_audio_state", syncHandler);
+    return () => window.removeEventListener("market_audio_state", syncHandler);
+  }, []);
+
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
@@ -26,7 +37,7 @@ export default function Navbar() {
   useEffect(() => {
     if (user) {
       fetchNotifications();
-      const socket = io("http://localhost:5000");
+      const socket = io(BASE_URL);
       socket.on("notification", (data) => {
         if (data.userId === user._id) fetchNotifications();
       });
@@ -66,7 +77,7 @@ export default function Navbar() {
   return (
     <nav className={`navbar ${scrolled ? "scrolled" : ""}`}>
       <Link to="/" className="navbar-brand">
-        <motion.div whileHover={{ rotate: 10, scale: 1.05 }} className="navbar-logo">🌾</motion.div>
+        <motion.img whileHover={{ scale: 1.05 }} src="/logo.png?v=2" alt="Rythu Sethu Logo" style={{ height: "42px", width: "auto", borderRadius: "12px" }} />
         <div>
           <span className="navbar-title">{t("appName")}</span>
           <span className="navbar-subtitle">{t("tagline")}</span>
@@ -85,13 +96,41 @@ export default function Navbar() {
         {user?.role === "admin" && (
           <li><Link to="/admin" className={active("/admin")}><Shield size={18} /> {t("adminPanel")}</Link></li>
         )}
+        {user && (
+          <li><Link to="/support" className={active("/support")}><Headphones size={18} /> Support</Link></li>
+        )}
+        <li>
+          <button 
+            className="btn-icon" 
+            onClick={() => window.dispatchEvent(new CustomEvent("market_announcer_toggle"))} 
+            title={isAnnouncerActive ? "Mute Market Sounds" : "Play Immersive Market Sounds"}
+            style={{ 
+              color: isAnnouncerActive ? "var(--green-mid)" : "var(--text-muted)",
+              background: isAnnouncerActive ? "rgba(34,197,94,0.1)" : undefined,
+              position: "relative"
+            }}
+          >
+            {isAnnouncerActive ? <Volume2 size={20} /> : <Volume2 size={20} style={{ opacity: 0.4 }} />}
+            {isAnnouncerActive && (
+              <span style={{ position: "absolute", top: -3, right: -3, width: 8, height: 8, borderRadius: "50%", background: "#22c55e", border: "2px solid white", animation: "pulse 1.5s infinite" }} />
+            )}
+          </button>
+        </li>
         <li>
           <select className="lang-select" value={lang} onChange={(e) => changeLang(e.target.value)}>
             <option value="en">🇬🇧 EN</option>
-            <option value="te">🇮🇳 తె</option>
-            <option value="hi">🇮🇳 हि</option>
-            <option value="kn">🇮🇳 ಕನ್</option>
-            <option value="ta">🇮🇳 தமி</option>
+            <option value="hi">🇮🇳 Hindi (हि)</option>
+            <option value="te">🇮🇳 Telugu (తె)</option>
+            <option value="ta">🇮🇳 Tamil (தமி)</option>
+            <option value="kn">🇮🇳 Kannada (ಕನ್)</option>
+            <option value="ml">🇮🇳 Malayalam (മല)</option>
+            <option value="mr">🇮🇳 Marathi (मरा)</option>
+            <option value="gu">🇮🇳 Gujarati (ગુજ)</option>
+            <option value="bn">🇮🇳 Bengali (বাংলা)</option>
+            <option value="pa">🇮🇳 Punjabi (ਪੰਜਾਬી)</option>
+            <option value="or">🇮🇳 Odia (ଓଡ଼ି)</option>
+            <option value="as">🇮🇳 Assamese (অসম)</option>
+            <option value="ur">🇮🇳 Urdu (اردو)</option>
           </select>
         </li>
         {user ? (
@@ -182,6 +221,7 @@ export default function Navbar() {
           </>
         )}
       </ul>
+      {/* Announcer is now handled by Marketplace via useMarketAudio hook */}
     </nav>
   );
 }

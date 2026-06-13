@@ -8,7 +8,16 @@ const agentSchema=new mongoose.Schema({
  },
 
  vehicle:String,
- active:Boolean
+ active:Boolean,
+  
+ trustScore: {
+   score: { type: Number, default: 100 },
+   rating: { type: Number, default: 5.0 },
+   totalRatings: { type: Number, default: 0 },
+   totalDeliveries: { type: Number, default: 0 },
+   onTimeDeliveries: { type: Number, default: 0 },
+   issuesReported: { type: Number, default: 0 }
+ }
 
 });
 

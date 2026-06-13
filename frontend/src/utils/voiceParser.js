@@ -231,35 +231,43 @@ export function parseVoiceToFormMultilingual(text, lang = "en") {
   });
 
   // Assign numbers to fields based on proximity keywords
+  // We compute minimum distance to a unit vs a price indicator for each number
   foundNumbers.forEach(({ val, index }) => {
-    // Look around index (up to 4 tokens before or after)
-    let isQty = false;
-    let isPrice = false;
+    let minQtyDist = Infinity;
+    let minPriceDist = Infinity;
+    let foundUnit = null;
 
-    const lookBack = tokens.slice(Math.max(0, index - 4), index);
-    const lookForward = tokens.slice(index + 1, Math.min(tokens.length, index + 5));
-    const context = [...lookBack, ...lookForward];
+    tokens.forEach((t, i) => {
+      const dist = Math.abs(index - i);
+      if (dist > 4) return; // Only look within radius of 4
 
-    // Check if context contains any unit
-    for (const [unitKey, unitAliases] of Object.entries(UNITS_MAP)) {
-      if (context.some(t => unitAliases.some(alias => t.includes(alias.toLowerCase())))) {
-        isQty = true;
-        updates.unit = unitKey;
-        break;
+      // Check if this token is a unit
+      for (const [unitKey, unitAliases] of Object.entries(UNITS_MAP)) {
+        if (unitAliases.some(alias => t.includes(alias.toLowerCase()))) {
+          if (dist < minQtyDist) {
+            minQtyDist = dist;
+            foundUnit = unitKey;
+          }
+        }
       }
-    }
 
-    // Check if context contains price indicator
-    if (context.some(t => PRICE_INDICATORS.some(ind => t.includes(ind.toLowerCase())))) {
-      isPrice = true;
-    }
+      // Check if this token is a price indicator
+      if (PRICE_INDICATORS.some(ind => t.includes(ind.toLowerCase()))) {
+        if (dist < minPriceDist) {
+          minPriceDist = dist;
+        }
+      }
+    });
 
-    if (isQty) {
-      updates.quantity = val;
-    } else if (isPrice) {
-      updates.price = val;
+    if (minQtyDist < Infinity || minPriceDist < Infinity) {
+      if (minQtyDist <= minPriceDist) {
+        updates.quantity = val;
+        updates.unit = foundUnit;
+      } else {
+        updates.price = val;
+      }
     } else {
-      // Fallback: if quantity is not set, set it. Otherwise set price.
+      // Fallback
       if (updates.quantity === undefined) {
         updates.quantity = val;
       } else if (updates.price === undefined) {
@@ -292,5 +300,81 @@ export function parseVoiceToFormMultilingual(text, lang = "en") {
     }
   }
 
+
+
   return updates;
 }
+
+export function playTTS(text, lang = "en") {
+  return new Promise((resolve) => {
+    if (!window.speechSynthesis) {
+      resolve();
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(text);
+    const localeMap = { en: "en-IN", te: "te-IN", hi: "hi-IN", kn: "kn-IN", ta: "ta-IN" };
+    utterance.lang = localeMap[lang] || "en-IN";
+    utterance.onend = () => resolve();
+    utterance.onerror = () => resolve();
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
+// Conversational prompts for the Guided Voice Assistant
+export const VOICE_PROMPTS = {
+  en: {
+    start: "Welcome. What crop do you want to sell?",
+    askCategory: "What category is it? For example, vegetable, fruit, or grain.",
+    askQuantity: "Got it. How much quantity in kilograms?",
+    askPrice: "Okay. What is the price per kilogram?",
+    askDescription: "Please provide a short description for the crop.",
+    askOrganic: "Is the crop organic? Say yes or no.",
+    askPesticideFree: "Is it pesticide free? Say yes or no.",
+    askFarmTourUrl: "If you have a farm tour video URL, please say it now, or say skip.",
+    confirm: "Great. I have filled the entire form. Please review and submit.",
+  },
+  te: {
+    start: "స్వాగతం. మీరు ఏ పంటను అమ్మాలనుకుంటున్నారు?",
+    askCategory: "ఇది ఏ వర్గానికి చెందుతుంది? ఉదాహరణకు కూరగాయలు, పండ్లు లేదా ధాన్యాలు.",
+    askQuantity: "అర్థమైంది. ఎన్ని కిలోలు అమ్మాలనుకుంటున్నారు?",
+    askPrice: "సరే. ఒక కిలో ధర ఎంత?",
+    askDescription: "దయచేసి పంట గురించి చిన్న వివరణ ఇవ్వండి.",
+    askOrganic: "ఇది సేంద్రీయ పంటనా? అవును లేదా కాదు అని చెప్పండి.",
+    askPesticideFree: "ఇది పురుగుమందులు లేనిదా? అవును లేదా కాదు అని చెప్పండి.",
+    askFarmTourUrl: "మీకు ఫామ్ టూర్ వీడియో ఉంటే చెప్పండి, లేదా స్కిప్ అనండి.",
+    confirm: "చాలా బాగుంది. ఫారమ్ నింపాను. దయచేసి సమర్పించండి.",
+  },
+  hi: {
+    start: "नमस्ते। आप कौन सी फसल बेचना चाहते हैं?",
+    askCategory: "यह किस श्रेणी का है?",
+    askQuantity: "समझ गया। कितने किलोग्राम बेचना है?",
+    askPrice: "ठीक है। प्रति किलोग्राम कीमत क्या है?",
+    askDescription: "कृपया फसल का विवरण दें।",
+    askOrganic: "क्या यह जैविक है? हाँ या ना कहें।",
+    askPesticideFree: "क्या यह कीटनाशक मुक्त है? हाँ या ना कहें।",
+    askFarmTourUrl: "वीडियो लिंक है तो बोलें, या स्किप कहें।",
+    confirm: "बहुत बढ़िया। फॉर्म भर दिया गया है। कृपया सबमिट करें।",
+  },
+  kn: {
+    start: "ಸ್ವಾಗತ. ನೀವು ಯಾವ ಬೆಳೆಯನ್ನು ಮಾರಾಟ ಮಾಡಲು ಬಯಸುತ್ತೀರಿ?",
+    askCategory: "ಇದು ಯಾವ ವರ್ಗ?",
+    askQuantity: "ಅರ್ಥವಾಯಿತು. ಎಷ್ಟು ಕಿಲೋಗ್ರಾಂ ಪ್ರಮಾಣ?",
+    askPrice: "ಸರಿ. ಒಂದು ಕಿಲೋಗ್ರಾಂ ಬೆಲೆ ಎಷ್ಟು?",
+    askDescription: "ವಿವರಣೆ ನೀಡಿ.",
+    askOrganic: "ಇದು ಸಾವಯವವೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎಂದು ಹೇಳಿ.",
+    askPesticideFree: "ಇದು ಕೀಟನಾಶಕ ಮುಕ್ತವೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎಂದು ಹೇಳಿ.",
+    askFarmTourUrl: "ವಿಡಿಯೋ ಲಿಂಕ್ ಇದ್ದರೆ ಹೇಳಿ, ಅಥವಾ ಸ್ಕಿಪ್ ಎಂದು ಹೇಳಿ.",
+    confirm: "ಉತ್ತಮ. ಫಾರ್ಮ್ ಭರ್ತಿಯಾಗಿದೆ. ದಯವಿಟ್ಟು ಸಲ್ಲಿಸಿ.",
+  },
+  ta: {
+    start: "வரவேற்கிறோம். நீங்கள் என்ன பயிரை விற்க விரும்புகிறீர்கள்?",
+    askCategory: "இது எந்த வகை?",
+    askQuantity: "புரிந்தது. எத்தனை கிலோகிராம் அளவு?",
+    askPrice: "சரி. ஒரு கிலோவுக்கு என்ன விலை?",
+    askDescription: "விளக்கம் அளிக்கவும்.",
+    askOrganic: "இது இயற்கையானதா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.",
+    askPesticideFree: "இது பூச்சிக்கொல்லி அற்றதா? ஆம் அல்லது இல்லை என்று சொல்லுங்கள்.",
+    askFarmTourUrl: "வீடியோ இணைப்பு இருந்தால் சொல்லுங்கள், அல்லது ஸ்கிப் என்று சொல்லுங்கள்.",
+    confirm: "மிக நன்று. படிவம் நிரப்பப்பட்டுள்ளது. தயவுசெய்து சமர்ப்பிக்கவும்.",
+  }
+};
